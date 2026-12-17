@@ -20,6 +20,22 @@
 
 Soundflower is a lightweight desktop companion built in C# / .NET 10 with **zero external NuGet dependencies**. Designed to stay running unobtrusively, it gives you instant control over Windows audio devices, output volume, stereo balance, microphone gain, mute states, studio level meters, and 27 hardware-accelerated real-time audio visualizers.
 
+## Screenshots
+
+<p align="center">
+  <img src="Assets/Screenshots/compact-analog-vu.png" alt="Soundflower compact mode with Analog VU output meters" />
+  <br />
+  <em>Compact mode with Analog VU output meters, stereo balance, microphone gain, and mixing-desk input meter</em>
+</p>
+
+<p align="center">
+  <img src="Assets/Screenshots/classic-spectrum.png" alt="Soundflower with Modern VU meters and Classic Spectrum visualizer" width="48%" />
+  &nbsp;
+  <img src="Assets/Screenshots/rta-analyzer.png" alt="Soundflower with Modern VU meters and RTA 1/3-Octave Pro Audio analyzer" width="48%" />
+  <br />
+  <em>Docked Audio Visualizer: Classic Spectrum (left) and Pro Audio RTA 1/3-Octave Mastering Analyzer (right)</em>
+</p>
+
 ## Features
 
 ### Windows Core Audio Control
@@ -105,7 +121,7 @@ Soundflower/
 │   ├── Controls/           # Sliders, meters, 27 visualizers & dedicated GPU/procedural renderers
 │   └── DirectX/            # Native Direct2D / DirectWrite vtable renderer & GDI+ fallback surface
 ├── Installer/              # Standalone SoundflowerSetup Windows installer project
-├── Assets/                 # Application icon (.ico / .png)
+├── Assets/                 # Application icon (.ico / .png) and README screenshots
 ├── Form1.cs                # Main window, settings menus, tray integration & lifecycle
 └── build-installer.ps1     # One-step Release publish + installer packaging script
 ```
