@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="Soundflower.csproj" />
+  <Project Path="Installer\SoundflowerSetup.csproj" />
+</Solution>
