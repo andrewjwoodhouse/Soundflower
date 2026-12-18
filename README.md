@@ -5,7 +5,7 @@
 <h1 align="center">Soundflower</h1>
 
 <p align="center">
-  <strong>A modern, unobtrusive Windows audio controller and GPU-accelerated DirectX audio visualizer.</strong>
+  <strong>A modern Windows audio controller and GPU-accelerated DirectX audio visualizer.</strong>
 </p>
 
 <p align="center">
@@ -18,7 +18,7 @@
 
 ---
 
-Soundflower is a lightweight desktop companion built in C# / .NET 10 with **zero external NuGet dependencies**. Designed to stay running unobtrusively, it gives you instant control over Windows audio devices, output volume, stereo balance, microphone gain, mute states, studio level meters, and 27 hardware-accelerated real-time audio visualizers.
+Soundflower is a lightweight desktop companion built in C# / .NET 10 with **zero external NuGet dependencies**. It gives you instant control over Windows audio devices, output volume, stereo balance, microphone gain, mute states, studio level meters, and 27 hardware-accelerated real-time audio visualizers. 
 
 ## Screenshots
 
@@ -51,13 +51,6 @@ Soundflower is a lightweight desktop companion built in C# / .NET 10 with **zero
 ### 27 GPU-Accelerated Audio Visualizers
 Powered by native Direct2D & DirectWrite COM interop (with automatic DirectX WARP and GDI+ fallback) and configurable **60+ FPS Smooth Visualizer** mode. Every visualizer has its own tailored settings submenu right under its name in **Settings → Audio Visualizer**.
 
-| Category | Visualizers |
-| :--- | :--- |
-| **3D & Geometric** | Mesh Grid (*Plane* & *Sphere*), Wavy Form (3D perspective audio waterfall), Textured Sphere (geodesic wireframe), Audio Tunnel, Frequency Hallway, DNA Double Helix, Synthwave Horizon |
-| **Ambient & Organic** | Fire & Embers (multi-layered wood-burning log fire), Aurora Borealis, Silk Waves, Particle Dance, Starfield Warp, Light Fall, Polar Curves, Radial Sunburst, Digital Rain |
-| **Spectrum & Retro** | Equalizer Rings, Dot Grid, Classic Spectrum, Nostalgia, Vectorscope |
-| **Studio Instruments** | Analog VU Meters (broadcast console style), Modern VU Meters (dark OLED), CRT Oscilloscope (X-Y mode with phosphor color, persistence, glow, burn-in, scanlines, phosphor mask, and graticule) |
-| **Pro Audio Submenu** | **Thermal Spectrogram** (scrolling time-frequency sonogram), **RTA 1/3-Octave Analyzer** (31-band ISO `20 Hz–20 kHz` mastering display with pink tilt), **3D Audio Terrain** (solid occluded topographic heightmap) |
 
 ### Flexible Display Modes
 - **Docked** — Expands neatly beneath the compact audio controls.
