@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img alt="Platform" src="https://img.shields.io/badge/Platform-Windows%20x64-0078D6?style=flat-square" />
+  <img alt="Platform" src="https://img.shields.io/badge/Platform-Windows%20x64%20%7C%20ARM64-0078D6?style=flat-square" />
   <img alt=".NET" src="https://img.shields.io/badge/.NET-10.0-512BD4?style=flat-square" />
   <img alt="Rendering" src="https://img.shields.io/badge/Rendering-Direct2D%20%2F%20DirectWrite-2CC9C3?style=flat-square" />
   <img alt="Dependencies" src="https://img.shields.io/badge/NuGet%20Dependencies-Zero-3BB273?style=flat-square" />
@@ -86,8 +86,8 @@ Powered by native Direct2D & DirectWrite COM interop (with automatic DirectX WAR
 
 ## Requirements
 
-- **OS**: Windows 10 or Windows 11 (64-bit)
-- **Runtime**: [.NET 10 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/10.0)
+- **OS**: Windows 10 or Windows 11 (`x64` or `ARM64`)
+- **Runtime**: [.NET 10 Desktop Runtime (`x64` or `ARM64`)](https://dotnet.microsoft.com/download/dotnet/10.0)
 - **Build**: [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) (to build from source)
 
 ## Building from Source
@@ -105,12 +105,21 @@ dotnet run --project Soundflower.csproj
 Run the included build script to publish the single-file `Soundflower.exe` and bundle it into the standalone `SoundflowerSetup.exe` installer (installs into `C:\Program Files\Soundflower` with Start Menu and Desktop shortcuts):
 
 ```powershell
+# Build Windows x64 (default)
 .\build-installer.ps1
+
+# Build Windows 11 ARM64
+.\build-installer.ps1 -Runtime win-arm64
+
+# Build both x64 and ARM64
+.\build-installer.ps1 -Runtime all
 ```
 
 Outputs:
-- Standalone executable: `bin\Release\net10.0-windows\publish\win-x64\Soundflower.exe`
-- Installer: `publish\SoundflowerSetup.exe`
+- Standalone executable (`x64`): `bin\Release\net10.0-windows\publish\win-x64\Soundflower.exe`
+- Installer (`x64`): `publish\SoundflowerSetup.exe`
+- Standalone executable (`ARM64`): `bin\Release\net10.0-windows\publish\win-arm64\Soundflower.exe`
+- Installer (`ARM64`): `publish\win-arm64\SoundflowerSetup.exe`
 
 ## Project Structure
 

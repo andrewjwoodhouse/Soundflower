@@ -3,7 +3,7 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>
-    <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
+    <RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
     <Nullable>enable</Nullable>
     <UseWindowsForms>true</UseWindowsForms>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -17,11 +17,16 @@
     <Version>1.0.0</Version>
   </PropertyGroup>
 
-  <ItemGroup>
-    <EmbeddedResource Include="..\bin\Release\net10.0-windows\publish\win-x64\Soundflower.exe"
-                      LogicalName="Soundflower.Payload.exe"
-                      Condition="Exists('..\bin\Release\net10.0-windows\publish\win-x64\Soundflower.exe')" />
-  </ItemGroup>
+  <Target Name="AddSoundflowerPayload" BeforeTargets="AssignTargetPaths;PrepareResourceNames">
+    <PropertyGroup>
+      <_PayloadRid>$(RuntimeIdentifier)</_PayloadRid>
+      <_PayloadRid Condition="'$(_PayloadRid)' == ''">win-x64</_PayloadRid>
+      <_PayloadExePath>..\bin\Release\net10.0-windows\publish\$(_PayloadRid)\Soundflower.exe</_PayloadExePath>
+    </PropertyGroup>
+    <ItemGroup Condition="Exists('$(_PayloadExePath)')">
+      <EmbeddedResource Include="$(_PayloadExePath)" LogicalName="Soundflower.Payload.exe" />
+    </ItemGroup>
+  </Target>
 
 </Project>
 
