@@ -1198,7 +1198,7 @@ namespace Soundflower.UI.Controls
 
         private static unsafe void SplatBurnIn(int* pBurn, int size, int maxCoord, float px, float py, int energy)
         {
-            if (energy <= 0 || px < 1f || py < 1f || px >= maxCoord || py >= maxCoord) return;
+            if (energy <= 0 || !(px >= 1f && py >= 1f && px < maxCoord && py < maxCoord)) return;
             int idx = ((int)py * size) + (int)px;
             int v = pBurn[idx] + energy;
             // Cap burn-in softly so ghost trails never saturate into white over the live beam
@@ -1207,7 +1207,7 @@ namespace Soundflower.UI.Controls
 
         private static unsafe void SplatCoreBilinear(int* pCore, int size, int maxCoord, float px, float py, int energy)
         {
-            if (px < 1f || py < 1f || px >= maxCoord || py >= maxCoord) return;
+            if (!(px >= 1f && py >= 1f && px < maxCoord && py < maxCoord)) return;
 
             int ix = (int)px;
             int iy = (int)py;
@@ -1231,9 +1231,9 @@ namespace Soundflower.UI.Controls
 
         private static unsafe void SplatBloom(int* pBloom, int bloomSize, int bloomMax, float bx, float by, int energy)
         {
+            if (!(bx >= 0f && by >= 0f && bx <= bloomMax && by <= bloomMax)) return;
             int ix = (int)bx;
             int iy = (int)by;
-            if ((uint)ix > (uint)bloomMax || (uint)iy > (uint)bloomMax) return;
             int idx = (iy * bloomSize) + ix;
             int v = pBloom[idx] + energy;
             pBloom[idx] = v < 65535 ? v : 65535;

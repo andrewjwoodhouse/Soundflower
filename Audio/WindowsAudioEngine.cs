@@ -29,7 +29,7 @@ namespace Soundflower.Audio
         private VolumeCallbackSink? _outputVolumeSink;
         private IAudioSessionManager2? _outputSessionManager;
         private SessionNotificationSink? _outputSessionSink;
-        private bool _useSessionBalance;
+        private volatile bool _useSessionBalance;
 
         private IMMDevice? _inputDevice;
         private IAudioEndpointVolume? _inputEndpointVolume;
@@ -77,12 +77,12 @@ namespace Soundflower.Audio
         public bool OutputMuted => Volatile.Read(ref _outputMuted);
         public float InputVolume => Volatile.Read(ref _inputVolume);
         public bool InputMuted => Volatile.Read(ref _inputMuted);
-        public string? CurrentOutputDeviceId => _currentOutputId;
-        public string CurrentOutputDeviceName => _currentOutputName;
-        public string? CurrentInputDeviceId => _currentInputId;
-        public string CurrentInputDeviceName => _currentInputName;
-        public bool HasOutputDevice => !string.IsNullOrEmpty(_currentOutputId);
-        public bool HasInputDevice => !string.IsNullOrEmpty(_currentInputId);
+        public string? CurrentOutputDeviceId => Volatile.Read(ref _currentOutputId);
+        public string CurrentOutputDeviceName => Volatile.Read(ref _currentOutputName);
+        public string? CurrentInputDeviceId => Volatile.Read(ref _currentInputId);
+        public string CurrentInputDeviceName => Volatile.Read(ref _currentInputName);
+        public bool HasOutputDevice => !string.IsNullOrEmpty(Volatile.Read(ref _currentOutputId));
+        public bool HasInputDevice => !string.IsNullOrEmpty(Volatile.Read(ref _currentInputId));
         public bool HighFrameRateMode
         {
             get => _spectrum.HighFrameRateMode;
@@ -157,9 +157,9 @@ namespace Soundflower.Audio
             _inputCaptureThread.Start();
         }
 
-        public IReadOnlyList<AudioDeviceInfo> GetOutputDevices() => EnumerateDevices(EDataFlow.Render, _currentOutputId);
+        public IReadOnlyList<AudioDeviceInfo> GetOutputDevices() => EnumerateDevices(EDataFlow.Render, Volatile.Read(ref _currentOutputId));
 
-        public IReadOnlyList<AudioDeviceInfo> GetInputDevices() => EnumerateDevices(EDataFlow.Capture, _currentInputId);
+        public IReadOnlyList<AudioDeviceInfo> GetInputDevices() => EnumerateDevices(EDataFlow.Capture, Volatile.Read(ref _currentInputId));
 
         private IReadOnlyList<AudioDeviceInfo> EnumerateDevices(EDataFlow flow, string? defaultId)
         {
@@ -647,16 +647,17 @@ namespace Soundflower.Audio
 
                 if (hr != 0 || device == null)
                 {
-                    _currentOutputId = null;
-                    _currentOutputName = "No Output Device";
+                    Volatile.Write(ref _currentOutputId, null);
+                    Volatile.Write(ref _currentOutputName, "No Output Device");
                     Volatile.Write(ref _outputVolume, 0f);
                     Volatile.Write(ref _outputMuted, false);
                     return;
                 }
 
                 _outputDevice = device;
-                device.GetId(out _currentOutputId);
-                _currentOutputName = GetDeviceFriendlyName(device, "Audio Output");
+                device.GetId(out string? outId);
+                Volatile.Write(ref _currentOutputId, outId);
+                Volatile.Write(ref _currentOutputName, GetDeviceFriendlyName(device, "Audio Output"));
 
                 Guid iid = AudioConstants.IID_IAudioEndpointVolume;
                 if (device.Activate(ref iid, AudioConstants.CLSCTX_ALL, IntPtr.Zero, out object? volObj) == 0 && volObj is IAudioEndpointVolume endpointVolume)
@@ -864,16 +865,17 @@ namespace Soundflower.Audio
 
                 if (hr != 0 || device == null)
                 {
-                    _currentInputId = null;
-                    _currentInputName = "No Input Device";
+                    Volatile.Write(ref _currentInputId, null);
+                    Volatile.Write(ref _currentInputName, "No Input Device");
                     Volatile.Write(ref _inputVolume, 0f);
                     Volatile.Write(ref _inputMuted, false);
                     return;
                 }
 
                 _inputDevice = device;
-                device.GetId(out _currentInputId);
-                _currentInputName = GetDeviceFriendlyName(device, "Audio Input");
+                device.GetId(out string? inId);
+                Volatile.Write(ref _currentInputId, inId);
+                Volatile.Write(ref _currentInputName, GetDeviceFriendlyName(device, "Audio Input"));
 
                 Guid iid = AudioConstants.IID_IAudioEndpointVolume;
                 if (device.Activate(ref iid, AudioConstants.CLSCTX_ALL, IntPtr.Zero, out object? volObj) == 0 && volObj is IAudioEndpointVolume endpointVolume)
@@ -1172,7 +1174,7 @@ namespace Soundflower.Audio
                     }
 
                     // Fallback to IAudioMeterInformation if WASAPI capture cannot be opened
-                    if (!startedWasapi && !token.IsCancellationRequested && !_inputCaptureReset.IsSet)
+                    if (!startedWasapi && !token.IsCancellationRequested && !_inputCaptureReset.IsSet && _inputCaptureEnabled)
                     {
                         Guid iidMeter = AudioConstants.IID_IAudioMeterInformation;
                         if (device.Activate(ref iidMeter, AudioConstants.CLSCTX_ALL, IntPtr.Zero, out object? meterObj) == 0 && meterObj is IAudioMeterInformation meter)
@@ -1397,6 +1399,7 @@ namespace Soundflower.Audio
                     for (int i = 0; i < frameCount; i++)
                     {
                         float s = fPtr[i];
+                        if (!float.IsFinite(s)) s = 0f;
                         leftOut[i] = s;
                         rightOut[i] = s;
                     }
@@ -1406,8 +1409,10 @@ namespace Soundflower.Audio
                     for (int i = 0; i < frameCount; i++)
                     {
                         float* frame = (float*)(basePtr + (i * blockAlign));
-                        leftOut[i] = frame[0];
-                        rightOut[i] = frame[1];
+                        float l = frame[0];
+                        float r = frame[1];
+                        leftOut[i] = float.IsFinite(l) ? l : 0f;
+                        rightOut[i] = float.IsFinite(r) ? r : 0f;
                     }
                 }
                 return;

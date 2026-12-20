@@ -573,16 +573,22 @@ namespace Soundflower
             {
                 if (IsHandleCreated)
                 {
-                    BeginInvoke(() =>
+                    try
                     {
-                        if (IsDisposed) return;
-                        _meterTimer.Stop();
-                        EnableHighResTimer(false);
-                        _audioEngine.SetCaptureActivity(outputCaptureActive: false, inputCaptureActive: false);
-                        _largeVisualizer.ReleaseGpuResources();
-                        _undockedForm?.ReleaseGpuResources();
-                        _fullScreenForm?.ReleaseGpuResources();
-                    });
+                        BeginInvoke(() =>
+                        {
+                            if (IsDisposed) return;
+                            _meterTimer.Stop();
+                            EnableHighResTimer(false);
+                            _audioEngine.SetCaptureActivity(outputCaptureActive: false, inputCaptureActive: false);
+                            _largeVisualizer.ReleaseGpuResources();
+                            _undockedForm?.ReleaseGpuResources();
+                            _fullScreenForm?.ReleaseGpuResources();
+                        });
+                    }
+                    catch
+                    {
+                    }
                 }
             }
             else if (e.Mode == PowerModes.Resume)
@@ -590,18 +596,24 @@ namespace Soundflower
                 _audioEngine.RequestRebind();
                 if (IsHandleCreated)
                 {
-                    BeginInvoke(() =>
+                    try
                     {
-                        if (IsDisposed) return;
-                        _lastFrameSeconds = _frameClock.Elapsed.TotalSeconds;
-                        _isIdleRender = false;
-                        PositionWindowSafely();
-                        if ((Visible || IsFullScreenActive || IsUndockedActive) && !_meterTimer.Enabled)
+                        BeginInvoke(() =>
                         {
-                            _meterTimer.Start();
-                        }
-                        ApplyVisualizerFrameRateMode();
-                    });
+                            if (IsDisposed) return;
+                            _lastFrameSeconds = _frameClock.Elapsed.TotalSeconds;
+                            _isIdleRender = false;
+                            PositionWindowSafely();
+                            if ((Visible || IsFullScreenActive || IsUndockedActive) && !_meterTimer.Enabled)
+                            {
+                                _meterTimer.Start();
+                            }
+                            ApplyVisualizerFrameRateMode();
+                        });
+                    }
+                    catch
+                    {
+                    }
                 }
             }
         }
@@ -609,25 +621,31 @@ namespace Soundflower
         private void OnDisplaySettingsChanged(object? sender, EventArgs e)
         {
             if (IsDisposed || !IsHandleCreated) return;
-            BeginInvoke(() =>
+            try
             {
-                if (IsDisposed) return;
-                // Ensure main and undocked windows are never stranded off-screen after monitor sleep/disconnect
-                var rect = new Rectangle(Location, Size);
-                if (!Screen.AllScreens.Any(s => s.WorkingArea.IntersectsWith(rect)))
+                BeginInvoke(() =>
                 {
-                    PositionWindowSafely();
-                }
-
-                if (IsUndockedActive && _undockedForm != null)
-                {
-                    var uRect = _undockedForm.Bounds;
-                    if (!Screen.AllScreens.Any(s => s.WorkingArea.IntersectsWith(uRect)))
+                    if (IsDisposed) return;
+                    // Ensure main and undocked windows are never stranded off-screen after monitor sleep/disconnect
+                    var rect = new Rectangle(Location, Size);
+                    if (!Screen.AllScreens.Any(s => s.WorkingArea.IntersectsWith(rect)))
                     {
-                        _undockedForm.Bounds = ResolveUndockedBounds();
+                        PositionWindowSafely();
                     }
-                }
-            });
+
+                    if (IsUndockedActive && _undockedForm != null)
+                    {
+                        var uRect = _undockedForm.Bounds;
+                        if (!Screen.AllScreens.Any(s => s.WorkingArea.IntersectsWith(uRect)))
+                        {
+                            _undockedForm.Bounds = ResolveUndockedBounds();
+                        }
+                    }
+                });
+            }
+            catch
+            {
+            }
         }
 
         private void ApplyVisualizerFrameRateMode()

@@ -918,22 +918,22 @@ namespace Soundflower.UI.Controls
             }
         }
 
-        private static void CopyBitmapToUInt32(Bitmap bmp, uint[] dst, int w, int h)
+        private static unsafe void CopyBitmapToUInt32(Bitmap bmp, uint[] dst, int w, int h)
         {
             var rect = new Rectangle(0, 0, w, h);
             BitmapData data = bmp.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
             try
             {
-                int[] intDst = Unsafe.As<uint[], int[]>(ref dst);
                 if (data.Stride == w * 4)
                 {
-                    Marshal.Copy(data.Scan0, intDst, 0, w * h);
+                    new ReadOnlySpan<uint>((void*)data.Scan0, w * h).CopyTo(dst);
                 }
                 else
                 {
+                    byte* srcBase = (byte*)data.Scan0;
                     for (int y = 0; y < h; y++)
                     {
-                        Marshal.Copy(IntPtr.Add(data.Scan0, y * data.Stride), intDst, y * w, w);
+                        new ReadOnlySpan<uint>(srcBase + (y * data.Stride), w).CopyTo(dst.AsSpan(y * w, w));
                     }
                 }
             }

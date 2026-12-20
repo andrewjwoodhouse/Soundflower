@@ -319,28 +319,7 @@ namespace Soundflower.UI.Controls
             }
 
             // Copy finished static studio faceplate into cached uint[] BGRA buffer
-            var lockRect = new Rectangle(0, 0, w, h);
-            BitmapData data = bmp.LockBits(lockRect, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
-            try
-            {
-                int strideInts = data.Stride / 4;
-                if (strideInts == w)
-                {
-                    Marshal.Copy(data.Scan0, UnsafeCastInt(_staticBg), 0, w * h);
-                }
-                else
-                {
-                    int[] dst = UnsafeCastInt(_staticBg);
-                    for (int y = 0; y < h; y++)
-                    {
-                        Marshal.Copy(IntPtr.Add(data.Scan0, y * data.Stride), dst, y * w, w);
-                    }
-                }
-            }
-            finally
-            {
-                bmp.UnlockBits(data);
-            }
+            CopyBitmapToUInt32(bmp, _staticBg, w, h);
         }
 
         private void DrawStaticSingleMeter(Graphics g, RectangleF housing, RectangleF face, float bezel, bool modernDark, bool dialGlow)
@@ -555,9 +534,29 @@ namespace Soundflower.UI.Controls
             g.DrawRectangle(outerBorderPen, housing.X, housing.Y, housing.Width, housing.Height);
         }
 
-        private static int[] UnsafeCastInt(uint[] src)
+        private static unsafe void CopyBitmapToUInt32(Bitmap bmp, uint[] dst, int w, int h)
         {
-            return System.Runtime.CompilerServices.Unsafe.As<uint[], int[]>(ref src);
+            var lockRect = new Rectangle(0, 0, w, h);
+            BitmapData data = bmp.LockBits(lockRect, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+            try
+            {
+                if (data.Stride == w * 4)
+                {
+                    new ReadOnlySpan<uint>((void*)data.Scan0, w * h).CopyTo(dst);
+                }
+                else
+                {
+                    byte* srcBase = (byte*)data.Scan0;
+                    for (int y = 0; y < h; y++)
+                    {
+                        new ReadOnlySpan<uint>(srcBase + (y * data.Stride), w).CopyTo(dst.AsSpan(y * w, w));
+                    }
+                }
+            }
+            finally
+            {
+                bmp.UnlockBits(data);
+            }
         }
     }
 }
