@@ -88,7 +88,7 @@ namespace Soundflower.UI.Controls
             LargeVisualizerOptions options)
         {
             float minDim = MathF.Min(width, height);
-            int targetSize = Math.Clamp((int)MathF.Ceiling(minDim), 180, 620);
+            int targetSize = Math.Clamp((int)MathF.Ceiling(minDim), 180, 448);
             // Round to multiple of 16 for clean cache alignment and fewer resize reallocations
             targetSize = (targetSize + 15) & ~15;
             EnsureBuffers(targetSize);
@@ -135,15 +135,13 @@ namespace Soundflower.UI.Controls
                 float ny = by[i];
                 float nz = bz[i];
 
-                // Smooth 3D Perlin noise at higher coral-finger frequency for lush rounded-tip anemone spikes & meandering ridges
+                // Smooth 3D Perlin noise at coral-finger frequency for lush rounded-tip anemone spikes & meandering ridges
                 const float freq1 = 4.35f;
-                float n1 = Noise3D((nx * freq1) + driftX, (ny * freq1) + driftY, (nz * freq1) + driftZ);
-                float n2 = Noise3D((nx * 8.2f) - driftZ, (ny * 8.2f) + driftX, (nz * 8.2f) - driftY);
-                float combined = (n1 * 0.93f) + (n2 * 0.07f);
+                float combined = Noise3D((nx * freq1) + driftX, (ny * freq1) + driftY, (nz * freq1) + driftZ);
 
-                // Carve broad pitch-black crevices between distinct sculptural lobes
-                float rawLobe = MathF.Max(0f, ((combined * 0.5f) + 0.5f) - 0.43f) / 0.57f;
-                float lobe = MathF.Pow(rawLobe, 1.24f);
+                // Carve broad pitch-black crevices between distinct sculptural lobes (fast algebraic x^1.25 via FSQRT)
+                float rawLobe = MathF.Max(0f, ((combined * 0.5f) + 0.5f) - 0.43f) * (1f / 0.57f);
+                float lobe = rawLobe > 0f ? (rawLobe * MathF.Sqrt(MathF.Sqrt(rawLobe))) : 0f;
 
                 // Smooth audio frequency reactivity per lobe
                 int band = Math.Clamp((int)(bandPos[i] * (bands - 1)), 0, bands - 1);
@@ -178,10 +176,12 @@ namespace Soundflower.UI.Controls
                 EvaluatePalette(gradPos, theme, out float pr, out float pg, out float pb);
 
                 // Deep pitch-black crevices at base radius -> bright luminous color climbing up each coral finger
-                float ao = MathF.Pow(Math.Clamp((heightNorm - 0.04f) / 0.52f, 0f, 1f), 1.15f);
+                float aoLin = Math.Clamp((heightNorm - 0.04f) * (1f / 0.52f), 0f, 1f);
+                float ao = aoLin * (0.85f + (0.15f * aoLin));
                 // Depth cue: keep outer silhouette bright while foreground spikes pop with crisp 3D depth
                 float depthCue = Math.Clamp((rz / normSpan) * 0.22f + 0.94f, 0.72f, 1.16f);
-                float tipBoost = glowingTips ? (1f + (MathF.Pow(Math.Clamp(heightNorm - 0.36f, 0f, 0.9f), 1.25f) * 0.38f)) : 1f;
+                float tipRaw = glowingTips ? Math.Clamp(heightNorm - 0.36f, 0f, 0.9f) : 0f;
+                float tipBoost = tipRaw > 0f ? (1f + (tipRaw * MathF.Sqrt(MathF.Sqrt(tipRaw)) * 0.38f)) : 1f;
                 float glowMul = highGlow ? 1.20f : 1.0f;
 
                 float shade = ao * depthCue * tipBoost * glowMul;

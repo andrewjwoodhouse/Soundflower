@@ -13,7 +13,7 @@ namespace Soundflower
         private const int WM_NCLBUTTONDOWN = 0xA1;
         private const int WM_EXITSIZEMOVE = 0x0232;
         private const int HTCAPTION = 0x2;
-        private const int StandardFrameIntervalMs = 33; // ~30 FPS low-power default
+        private const int StandardFrameIntervalMs = 26; // Lands cleanly on 2x 15.625ms ticks (~32 FPS) even without high-res timer
         private const int SmoothFrameIntervalMs = 14;   // >= 60 FPS with 1 ms Windows timer resolution
 
         [DllImport("user32.dll")]

@@ -1036,9 +1036,9 @@ namespace Soundflower.Audio
 
                         if (packetFrames == 0)
                         {
-                            // Responsive 4 ms polling in Smooth Visualizer (60+ FPS) mode; lower-power 12-14 ms otherwise
-                            int activeSleep = HighFrameRateMode ? 4 : 12;
-                            int sleepMs = (Environment.TickCount64 - lastPacketTick) < 300 ? activeSleep : 14;
+                            // Responsive 4 ms polling in Smooth Visualizer (60+ FPS) mode; lower-power 8-12 ms otherwise
+                            int activeSleep = HighFrameRateMode ? 4 : 8;
+                            int sleepMs = (Environment.TickCount64 - lastPacketTick) < 300 ? activeSleep : 12;
                             Thread.Sleep(sleepMs);
                             continue;
                         }

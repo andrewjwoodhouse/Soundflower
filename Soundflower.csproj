@@ -8,6 +8,7 @@
     <UseWindowsForms>true</UseWindowsForms>
     <ImplicitUsings>enable</ImplicitUsings>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <TieredCompilationQuickJitForLoops>false</TieredCompilationQuickJitForLoops>
     <Product>Soundflower</Product>
     <AssemblyTitle>Soundflower Audio Control</AssemblyTitle>
     <Description>Modern, unobtrusive Windows audio controller and DirectX visualizer</Description>

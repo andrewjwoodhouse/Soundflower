@@ -482,13 +482,13 @@ namespace Soundflower.UI.Controls
             }
 
             int curtains = _largeOptions.CustomMode switch { 0 => 2, 2 => 6, _ => 4 };
-            const int shafts = 44;
+            const int shafts = 32;
 
             for (int c = 0; c < curtains; c++)
             {
                 float cFrac = curtains > 1 ? c / (float)(curtains - 1) : 0f;
                 float baseY = h * (0.64f - cFrac * 0.14f);
-                float shaftW = (w / shafts) * 1.45f;
+                float shaftW = (w / shafts) * 1.38f;
 
                 for (int i = 0; i < shafts; i++)
                 {
@@ -514,8 +514,8 @@ namespace Soundflower.UI.Controls
                         ? Color.FromArgb(Math.Max(6, alpha / 2), 142, 82, 238)
                         : Color.FromArgb(Math.Max(6, alpha / 2), 192, 88, 218);
 
-                    s.DrawLine(px, skirtY, px + (wave * 10f * rs), topY + curtainH * 0.42f, skirtCol, shaftW, roundCap: true);
-                    s.DrawLine(px + (wave * 10f * rs), topY + curtainH * 0.42f, px + (wave * 18f * rs), topY, topCol, shaftW * 0.85f, roundCap: true);
+                    s.DrawLine(px, skirtY, px + (wave * 10f * rs), topY + curtainH * 0.42f, skirtCol, shaftW, roundCap: false);
+                    s.DrawLine(px + (wave * 10f * rs), topY + curtainH * 0.42f, px + (wave * 18f * rs), topY, topCol, shaftW * 0.85f, roundCap: false);
                 }
             }
         }
@@ -873,8 +873,8 @@ namespace Soundflower.UI.Controls
             float dstX = (w - squareSize) * 0.5f;
             float dstY = (h - squareSize) * 0.5f;
 
-            // Match phosphor buffer cleanly to rendered pixel size (supersampled on compact, up to crisp 1024x1024 in Full Screen)
-            int desiredBuf = Math.Clamp((int)MathF.Ceiling(squareSize), 448, 1024);
+            // Cap phosphor buffer at 640x640 (2.56x fewer CPU pixels on 2880x1920 OLED, upscaled smoothly via Direct2D linear filtering)
+            int desiredBuf = Math.Clamp((int)MathF.Ceiling(squareSize), 384, 640);
             EnsureOscilloscopeBuffer(desiredBuf);
 
             int size = _oscBufSize;

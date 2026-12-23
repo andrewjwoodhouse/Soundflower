@@ -75,10 +75,10 @@ namespace Soundflower.UI.Controls
             float nPL = Math.Clamp(leftPeakDb, MinDb, MaxDb);
             float nPR = Math.Clamp(rightPeakDb, MinDb, MaxDb);
 
-            if (MathF.Abs(_leftDb - nL) < 0.01f &&
-                MathF.Abs(_rightDb - nR) < 0.01f &&
-                MathF.Abs(_leftPeakDb - nPL) < 0.01f &&
-                MathF.Abs(_rightPeakDb - nPR) < 0.01f)
+            if (MathF.Abs(_leftDb - nL) < 0.15f &&
+                MathF.Abs(_rightDb - nR) < 0.15f &&
+                MathF.Abs(_leftPeakDb - nPL) < 0.15f &&
+                MathF.Abs(_rightPeakDb - nPR) < 0.15f)
             {
                 return;
             }

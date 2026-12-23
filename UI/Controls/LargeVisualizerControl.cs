@@ -123,8 +123,8 @@ namespace Soundflower.UI.Controls
         // Pre-allocated geometry & particle tables (zero per-frame allocations)
         private const int MeshPlaneRows = 18;
         private const int MeshPlaneCols = 28;
-        private const int MeshSphereRows = 64;
-        private const int MeshSphereCols = 112;
+        private const int MeshSphereRows = 46;
+        private const int MeshSphereCols = 80;
         private readonly PointF[,] _meshPts = new PointF[MeshSphereRows, MeshSphereCols];
         private readonly float[,] _meshHeight = new float[MeshSphereRows, MeshSphereCols];
         private readonly float[,] _meshDepth = new float[MeshSphereRows, MeshSphereCols];
@@ -132,14 +132,82 @@ namespace Soundflower.UI.Controls
         private readonly PointF[] _wavePts = new PointF[32];
         private readonly PointF[] _wavePts2 = new PointF[64];
         private readonly PointF[] _wavePts3 = new PointF[64];
-        private const int WavyRows = 110;
-        private const int WavyCols = 140;
+        private const int WavyRows = 72;
+        private const int WavyCols = 96;
         private readonly float[,] _wavyHist = new float[WavyRows, WavyCols];
         private readonly float[] _wavyRowEnergy = new float[WavyRows];
         private readonly PointF[] _wavyPts = new PointF[WavyCols];
         private int _wavyHead;
         private float _wavyScrollAccum;
         private float _wavyFloorBounce;
+
+        // Precomputed static planetary dome LUT for Mesh Grid (Sphere) — eliminates ~50,000 trig/exp calls per frame
+        private readonly struct MeshSphereNode
+        {
+            public readonly float Nx, Ny, Nz, RadialDist, LimbTaper, CenterEnv, CraterEnv, HaloEnv, RippleFalloff, SpecFalloff, OuterMask;
+            public readonly int RadialHistOffset, RadialBand;
+            public MeshSphereNode(float nx, float ny, float nz, float radialDist, float limbTaper, float centerEnv, float craterEnv, float haloEnv, float rippleFalloff, float specFalloff, float outerMask, int radialHistOffset, int radialBand)
+            {
+                Nx = nx; Ny = ny; Nz = nz; RadialDist = radialDist; LimbTaper = limbTaper;
+                CenterEnv = centerEnv; CraterEnv = craterEnv; HaloEnv = haloEnv;
+                RippleFalloff = rippleFalloff; SpecFalloff = specFalloff; OuterMask = outerMask;
+                RadialHistOffset = radialHistOffset; RadialBand = radialBand;
+            }
+        }
+        private static readonly MeshSphereNode[,] MeshSphereLut = BuildMeshSphereLut();
+        private static readonly float[] MeshSphereHorizonBoost = BuildMeshSphereHorizonBoost();
+
+        private static MeshSphereNode[,] BuildMeshSphereLut()
+        {
+            const float latFar = -0.17f;
+            const float latNear = 0.36f;
+            const float lonHalfSpan = 0.56f;
+            const float latCenter = -0.025f;
+            var lut = new MeshSphereNode[MeshSphereRows, MeshSphereCols];
+            for (int r = 0; r < MeshSphereRows; r++)
+            {
+                float zn = r / (float)(MeshSphereRows - 1);
+                float lat = latFar + ((latNear - latFar) * zn);
+                float cosLat = MathF.Cos(lat);
+                float sinLat = MathF.Sin(lat);
+                float limbTaper = MathF.Min(1f, (zn * 5.0f) + 0.12f);
+                for (int c = 0; c < MeshSphereCols; c++)
+                {
+                    float xn = ((c / (float)(MeshSphereCols - 1)) * 2f) - 1f;
+                    float lon = xn * lonHalfSpan;
+                    float nx = MathF.Sin(lon) * cosLat;
+                    float ny = MathF.Cos(lon) * cosLat;
+                    float nz = sinLat;
+                    float dLon = lon * 1.08f;
+                    float dLat = (lat - latCenter) * 1.15f;
+                    float radialDist = MathF.Sqrt((dLon * dLon) + (dLat * dLat));
+                    float normDist = Math.Clamp(radialDist / 0.56f, 0f, 1f);
+                    int histOff = Math.Clamp((int)(normDist * (HistoryDepth - 1)), 0, HistoryDepth - 1);
+                    int band = Math.Clamp((int)(normDist * (Bands - 1)), 0, Bands - 1);
+                    float centerEnv = MathF.Exp(-(radialDist * radialDist) / 0.0052f);
+                    float cDiff = (radialDist - 0.105f) / 0.032f;
+                    float craterEnv = MathF.Exp(-(cDiff * cDiff)) * 0.24f;
+                    float hDiff = (radialDist - 0.195f) / 0.068f;
+                    float haloEnv = MathF.Exp(-(hDiff * hDiff));
+                    float rippleFalloff = MathF.Exp(-radialDist * 1.20f);
+                    float specFalloff = MathF.Exp(-radialDist * 1.05f) * 0.28f;
+                    float outerMask = 0.35f + (0.65f * (1f - MathF.Exp(-radialDist * 5.5f)));
+                    lut[r, c] = new MeshSphereNode(nx, ny, nz, radialDist, limbTaper, centerEnv, craterEnv, haloEnv, rippleFalloff, specFalloff, outerMask, histOff, band);
+                }
+            }
+            return lut;
+        }
+
+        private static float[] BuildMeshSphereHorizonBoost()
+        {
+            var arr = new float[MeshSphereRows];
+            for (int r = 0; r < MeshSphereRows; r++)
+            {
+                float zn = r / (float)(MeshSphereRows - 1);
+                arr[r] = MathF.Pow(1f - zn, 1.45f);
+            }
+            return arr;
+        }
 
         // Geodesic Textured Sphere 3D wireframe-over-black-core renderer (lazily instantiated on first use)
         private TexturedSphereRenderer? _texturedSphere;
@@ -1038,96 +1106,65 @@ namespace Soundflower.UI.Controls
             float focal = MathF.Max(w * 0.86f, h * 1.48f);
             float screenCenterY = h * 0.42f;
 
-            // Dense spherical cap spanning from just before the tangent horizon cleanly past the bottom foreground
-            const float latFar = -0.17f;
-            const float latNear = 0.36f;
-            const float lonHalfSpan = 0.56f;
-            const float latCenter = -0.025f;
-
             float audioDrive = Math.Clamp((_energy * 0.75f) + (_bass * 0.65f), 0f, 1.35f);
+            bool doRipple = rippleEnabled && audioDrive > 0.005f;
             float peakCrestY = h;
             float leftEdgeY = h;
             float rightEdgeY = h;
+            float timeRipple = _time * 4.8f;
+            float timeH1 = _time * 2.6f;
+            float timeH2 = _time * 1.8f;
+            float timeH3 = _time * 3.4f;
+            float radialScale = 0.108f * waveHeightMul;
+            float bassAndTreble = (_bass * 0.68f) + (_treble * 0.38f);
+            float audioDriveScaled = audioDrive * 0.28f;
+            float bass115 = _bass * 1.15f;
+            float bass062 = _bass * 0.62f;
+            float mid034 = _mid * 0.34f;
 
             for (int r = 0; r < rows; r++)
             {
-                // Linear latitude spacing lets true 3D perspective naturally compress rows into a luminous dense horizon
+                float r287 = r * 2.87f;
+                float r211 = r * 2.11f;
+                float r419 = r * 4.19f;
                 float zn = r / (float)(rows - 1);
-                float lat = Lerp(latFar, latNear, zn);
-                float cosLat = MathF.Cos(lat);
-                float sinLat = MathF.Sin(lat);
-
-                // Keep the distant tangent limb smoothly arched while letting waves rise crisply across the dome
-                float limbTaper = MathF.Min(1f, (zn * 5.0f) + 0.12f);
 
                 for (int c = 0; c < cols; c++)
                 {
-                    float xn = ((c / (float)(cols - 1)) * 2f) - 1f;
-                    float lon = xn * lonHalfSpan;
-                    float sinLon = MathF.Sin(lon);
-                    float cosLon = MathF.Cos(lon);
+                    ref readonly MeshSphereNode node = ref MeshSphereLut[r, c];
 
-                    // Unit normal on upper planetary dome
-                    float nx = sinLon * cosLat;
-                    float ny = cosLon * cosLat;
-                    float nz = sinLat;
+                    int radialHistRow = (_histHead + node.RadialHistOffset) % HistoryDepth;
+                    float radialSpec = _histMono[radialHistRow, node.RadialBand];
 
-                    // True angular radial distance from the dome's top-center crest (vizz.fm Radial Mix = 1.00)
-                    float dLon = lon * 1.08f;
-                    float dLat = (lat - latCenter) * 1.15f;
-                    float radialDist = MathF.Sqrt((dLon * dLon) + (dLat * dLat));
-                    float normDist = Math.Clamp(radialDist / 0.56f, 0f, 1f);
+                    float centerPeak = node.CenterEnv * (bass115 + (radialSpec * 0.50f));
 
-                    // Radial waterfall history: beats erupt at the center crest and ripple outward as concentric rings
-                    int radialHistRow = (_histHead + Math.Clamp((int)(normDist * (HistoryDepth - 1)), 0, HistoryDepth - 1)) % HistoryDepth;
-                    int radialBand = Math.Clamp((int)(normDist * (Bands - 1)), 0, Bands - 1);
-                    float radialSpec = _histMono[radialHistRow, radialBand];
-
-                    // Tight central bass bullseye crown (only lights up chartreuse-lime when audio is actively playing)
-                    float centerEnv = MathF.Exp(-(radialDist * radialDist) / 0.0052f);
-                    float centerPeak = centerEnv * ((_bass * 1.15f) + (radialSpec * 0.50f));
-
-                    // Concentric luminous cyan halo ring + outward traveling wave ripples (zero when silent)
                     float haloRing = 0f;
                     float outerRipples = 0f;
                     float craterDip = 0f;
-                    if (rippleEnabled && audioDrive > 0.005f)
+                    if (doRipple)
                     {
-                        float wavePhase = (radialDist * 30f) - (_time * 4.8f);
-                        float ringWave = 0.5f + (0.5f * MathF.Sin(wavePhase));
+                        float ringWave = 0.5f + (0.5f * MathF.Sin((node.RadialDist * 30f) - timeRipple));
                         float crispRing = ringWave * ringWave;
-
-                        // Slight dark-cyan trough separating the lime bullseye from the bright glowing cyan halo ring
-                        craterDip = MathF.Exp(-MathF.Pow((radialDist - 0.105f) / 0.032f, 2f)) * audioDrive * 0.24f;
-
-                        // Bold luminous cyan halo ring encircling the lime bullseye crest
-                        float haloEnv = MathF.Exp(-MathF.Pow((radialDist - 0.195f) / 0.068f, 2f));
-                        haloRing = haloEnv * (0.52f + (0.48f * crispRing)) * ((radialSpec * 0.85f) + (_bass * 0.62f));
-
-                        // Outward concentric ripples sweeping down the foreground & slopes
-                        outerRipples = crispRing * MathF.Exp(-radialDist * 1.20f) * ((radialSpec * 0.68f) + (_mid * 0.34f));
+                        craterDip = node.CraterEnv * audioDrive;
+                        haloRing = node.HaloEnv * (0.52f + (0.48f * crispRing)) * ((radialSpec * 0.85f) + bass062);
+                        outerRipples = crispRing * node.RippleFalloff * ((radialSpec * 0.68f) + mid034);
                     }
 
-                    // Crystalline multi-frequency faceted jaggedness (bold spiky foreground ridges & deep violet troughs)
-                    float h1 = MathF.Sin((c * 1.93f) + (r * 2.87f) - (_time * 2.6f));
-                    float h2 = MathF.Cos((c * 3.17f) - (r * 2.11f) + (_time * 1.8f));
-                    float h3 = MathF.Sin((c * 4.73f) + (r * 4.19f) + (_time * 3.4f));
+                    float h1 = MathF.Sin((c * 1.93f) + r287 - timeH1);
+                    float h2 = MathF.Cos((c * 3.17f) - r211 + timeH2);
+                    float h3 = MathF.Sin((c * 4.73f) + r419 + timeH3);
                     float spike = (h1 * h2) + (0.50f * h3);
-                    float outerMask = 0.35f + (0.65f * (1f - MathF.Exp(-radialDist * 5.5f)));
-                    float detailJagged = spike * ((radialSpec * 0.42f) + (audioDrive * 0.28f)) * outerMask;
-                    float centerSpikes = MathF.Max(0f, spike) * centerEnv * ((_bass * 0.68f) + (_treble * 0.38f));
+                    float detailJagged = spike * ((radialSpec * 0.42f) + audioDriveScaled) * node.OuterMask;
+                    float centerSpikes = spike > 0f ? (spike * node.CenterEnv * bassAndTreble) : 0f;
 
-                    // Balanced 3D displacement preserves the graceful arched dome while making jagged ridges & rings pop
-                    float rawElev = (radialSpec * 0.28f * MathF.Exp(-radialDist * 1.05f))
+                    float rawElev = (radialSpec * node.SpecFalloff)
                                   + centerPeak + haloRing + outerRipples + detailJagged + centerSpikes - craterDip;
-                    float radial = planetRadius + (rawElev * 0.108f * waveHeightMul * limbTaper);
+                    float radial = planetRadius + (rawElev * radialScale * node.LimbTaper);
 
-                    float wx = nx * radial;
-                    float wy = (ny * radial) - planetRadius;
-                    float wz = nz * radial;
+                    float wx = node.Nx * radial;
+                    float wy = (node.Ny * radial) - planetRadius;
+                    float wz = node.Nz * radial;
 
-                    // Camera space transform
-                    float dx = wx;
                     float dy = wy - camY;
                     float dz = camZ - wz;
                     if (dz < 0.15f) dz = 0.15f;
@@ -1137,14 +1174,13 @@ namespace Soundflower.UI.Controls
                     if (rz < 0.15f) rz = 0.15f;
 
                     float proj = focal / rz;
-                    float sx = cx + (dx * proj);
+                    float sx = cx + (wx * proj);
                     float sy = screenCenterY - (ry * proj);
                     _meshPts[r, c] = new PointF(sx, sy);
 
-                    // Color elevation metric: valleys stay deep violet, cyan lace on jagged ridges & bright halo ring, lime ONLY at center crown
-                    float cyanRidge = MathF.Max(0f, detailJagged) * 0.85f;
-                    float colorElev = MathF.Max(0f, (rawElev * 0.64f) + cyanRidge + (haloRing * 0.45f) + (centerPeak * 0.58f) + (centerSpikes * 0.55f));
-                    _meshHeight[r, c] = colorElev;
+                    float cyanRidge = detailJagged > 0f ? (detailJagged * 0.85f) : 0f;
+                    float colorElev = (rawElev * 0.64f) + cyanRidge + (haloRing * 0.45f) + (centerPeak * 0.58f) + (centerSpikes * 0.55f);
+                    _meshHeight[r, c] = colorElev > 0f ? colorElev : 0f;
                     _meshDepth[r, c] = zn;
 
                     if (c == cols / 2 && sy < peakCrestY) peakCrestY = sy;
@@ -1168,12 +1204,13 @@ namespace Soundflower.UI.Controls
                 s.FillEllipse(sx, sy, sz, sz, Color.FromArgb(Math.Clamp(a, 18, 215), 220, 226, 250));
             }
 
-            // Render dense triangulated wireframe dome back-to-front with violet -> ice-cyan -> chartreuse elevation reactivity
+            // Use fast aliased line rendering for the ultra-dense wireframe mesh (3-5x faster on Adreno GPU & WARP)
+            s.SetAntialias(false);
             for (int r = 0; r < rows; r++)
             {
                 float zn = r / (float)(rows - 1);
-                float horizonBoost = MathF.Pow(1f - zn, 1.45f);
-                float stroke = (0.52f + zn * 0.34f) * rs;
+                float horizonBoost = MeshSphereHorizonBoost[r];
+                float stroke = (0.58f + zn * 0.36f) * rs;
 
                 for (int c = 0; c < cols - 1; c++)
                 {
@@ -1194,7 +1231,6 @@ namespace Soundflower.UI.Controls
                         Color vCol = MeshSphereColor(vElev, horizonBoost);
                         s.DrawLine(a.X, a.Y, d.X, d.Y, vCol, stroke);
 
-                        // Crisp diagonal triangulation matching vizz.fm's reactive planetary mesh
                         PointF diag = _meshPts[r + 1, c + 1];
                         float dElev = (_meshHeight[r, c] + _meshHeight[r + 1, c + 1]) * 0.5f;
                         Color dCol = MeshSphereColor(dElev, horizonBoost);
@@ -1203,6 +1239,7 @@ namespace Soundflower.UI.Controls
                     }
                 }
             }
+            s.SetAntialias(true);
         }
 
         private static Color MeshSphereColor(float elev, float horizonBoost)
@@ -1412,11 +1449,30 @@ namespace Soundflower.UI.Controls
                 }
             }
 
-            // 3. Render 110 dense 3D perspective waveform rows BACK-TO-FRONT (r = 0 far horizon -> r = WavyRows-1 near bottom)
+            // 3. Render dense 3D perspective waveform rows BACK-TO-FRONT (r = 0 far horizon -> r = WavyRows-1 near bottom)
             //    Historical crests surge forward from horizon to viewer WHILE the entire floor bounces & swells live with the audio!
             float subRow = _wavyScrollAccum;
             float liveFloorSwellAmp = 0.04f + (_bass * 0.16f) + (_beat * 0.10f);
+            float midRippleAmp = 0.012f + (_mid * 0.024f);
+            float time48 = _time * 4.8f;
+            float time52 = _time * 5.2f;
+            float time76 = _time * 7.6f;
+            float invWavyColsM1 = 1f / (WavyCols - 1);
 
+            // Precompute per-column live wave & spectrum pulse once per frame (eliminates WavyRows * WavyCols redundant trig/lookups!)
+            Span<float> colWx = stackalloc float[WavyCols];
+            Span<float> colLivePulseBase = stackalloc float[WavyCols];
+            for (int c = 0; c < WavyCols; c++)
+            {
+                float xn = ((c * invWavyColsM1) * 2f) - 1f;
+                colWx[c] = xn * halfWorldW;
+                int wIdx = (c * (VisualizerFrame.WaveformSamples - 1)) / (WavyCols - 1);
+                float liveWave = (_waveLeft[wIdx] + _waveRight[wIdx]) * 0.5f;
+                int liveBand = Math.Clamp((int)(MathF.Abs(xn) * (Bands - 1)), 0, Bands - 1);
+                colLivePulseBase[c] = (liveWave * 0.12f) + (_spec[liveBand] * 0.10f * MathF.Sin((xn * 9f) + time48));
+            }
+
+            s.SetAntialias(false);
             for (int r = 0; r < WavyRows; r++)
             {
                 float progress = (r + subRow) / (float)WavyRows; // 0 = farthest horizon (newest), 1 = closest foreground (oldest)
@@ -1432,58 +1488,44 @@ namespace Soundflower.UI.Controls
                 if (floorScreenY > h + (h * 0.45f)) continue;
 
                 float exitFade = progress > 0.92f ? Math.Clamp((1f - progress) / 0.08f, 0.35f, 1f) : 1f;
-                // Keep midground/horizon crests dramatic while foreground waves stay anchored over the bottom floor
                 float rowLiftScale = (1.18f + (bounce * 0.20f)) * (1.12f - (0.58f * progress));
-
-                // Rolling 3D ocean swell rushing back-to-front across the floor itself (driven live by bass & beat!)
-                float rowFloorSwell = MathF.Sin((progress * 12.5f) - (_time * 7.6f)) * liveFloorSwellAmp * (0.35f + (0.65f * progress));
-                // Instantaneous bass/beat floor heave (keeps floor visibly bouncing up and down on every drum hit!)
+                float rowFloorSwell = MathF.Sin((progress * 12.5f) - time76) * liveFloorSwellAmp * (0.35f + (0.65f * progress));
                 float rowBounceLift = (bounce * 0.11f * MathF.Sin(progress * MathF.PI)) + rowFloorSwell;
+                float liveWeight = 0.25f + (0.75f * progress);
+                float rowRipplePhase = (histIdx * 0.32f) - time52;
 
                 for (int c = 0; c < WavyCols; c++)
                 {
-                    float xn = ((c / (float)(WavyCols - 1)) * 2f) - 1f;
-                    float wx = xn * halfWorldW;
                     float amp = _wavyHist[histIdx, c];
+                    float ripple = MathF.Sin((c * 1.15f) + rowRipplePhase) * midRippleAmp;
+                    float wy = (amp * rowLiftScale) + rowBounceLift + (colLivePulseBase[c] * liveWeight) + ripple;
 
-                    // Live audio-reactive floor ripple so foreground/midground floor lines visibly dance & bounce with live music
-                    int wIdx = (c * (VisualizerFrame.WaveformSamples - 1)) / (WavyCols - 1);
-                    float liveWave = (_waveLeft[wIdx] + _waveRight[wIdx]) * 0.5f;
-                    int liveBand = Math.Clamp((int)(MathF.Abs(xn) * (Bands - 1)), 0, Bands - 1);
-                    float liveFloorPulse = ((liveWave * 0.12f) + (_spec[liveBand] * 0.10f * MathF.Sin((xn * 9f) + (_time * 4.8f))))
-                                         * (0.25f + (0.75f * progress));
-
-                    // Dynamic travelling silk micro-ripple across the floor
-                    float ripple = MathF.Sin((c * 1.15f) + (histIdx * 0.32f) - (_time * 5.2f)) * (0.012f + (_mid * 0.024f));
-                    float wy = (amp * rowLiftScale) + rowBounceLift + liveFloorPulse + ripple;
-
-                    float sx = cx + (wx * projX);
-                    float sy = horizonScreenY + ((camY - wy) * projY);
-                    _wavyPts[c] = new PointF(sx, sy);
+                    _wavyPts[c] = new PointF(cx + (colWx[c] * projX), horizonScreenY + ((camY - wy) * projY));
                 }
 
-                // Distance & live-energy driven incandescence:
-                // Far compressed horizon & active wave crests blaze luminous white/cream/mint; foreground floor lines pulse brighter on beats!
-                float horizonGlow = MathF.Pow(1f - progress, 1.35f);
+                float invProg = 1f - progress;
+                float horizonGlow = invProg * MathF.Sqrt(invProg); // fast approx of (1-p)^1.35..1.5
                 float heat = Math.Clamp((rowEnergy * 0.82f) + (horizonGlow * 0.56f) + (bounce * 0.16f), 0f, 1f);
+                float heatSoft = MathF.Sqrt(heat);
 
-                int cr = (int)Lerp(158, 255, MathF.Pow(heat, 0.72f));
-                int cg = (int)Lerp(230, 255, MathF.Pow(heat, 0.65f));
-                int cb = (int)Lerp(212, 248, MathF.Pow(heat, 0.85f));
+                int cr = (int)Lerp(158, 255, heatSoft);
+                int cg = (int)Lerp(230, 255, heatSoft);
+                int cb = (int)Lerp(212, 248, heat);
 
                 // Tight radiant incandescent bloom pass on energetic rows & beat pulses
-                if ((rowEnergy > 0.20f || bounce > 0.45f) && (r % 2 == 0 || rowEnergy > 0.50f))
+                if ((rowEnergy > 0.24f || bounce > 0.50f) && (r % 2 == 0))
                 {
                     int wideA = Math.Clamp((int)((16 + (heat * 48) + (rowEnergy * 34) + (bounce * 20)) * exitFade * glowMul), 10, 135);
-                    float wideW = (2.3f + (rowEnergy * 2.5f) + (bounce * 0.9f) + (progress * 0.7f)) * rs;
-                    s.DrawPolyline(_wavyPts, WavyCols, Color.FromArgb(wideA, 244, 255, 244), wideW, closed: false, roundCap: true);
+                    float wideW = (2.2f + (rowEnergy * 2.4f) + (bounce * 0.9f) + (progress * 0.7f)) * rs;
+                    s.DrawPolyline(_wavyPts, WavyCols, Color.FromArgb(wideA, 244, 255, 244), wideW, closed: false, roundCap: false);
                 }
 
                 // Razor-crisp core perspective waveform line
                 int lineA = Math.Clamp((int)((84 + (heat * 148) + (progress * 26)) * exitFade * glowMul), 58, 252);
-                float lineW = (0.60f + (progress * 0.34f) + (rowEnergy * 0.22f) + (bounce * 0.12f)) * rs;
-                s.DrawPolyline(_wavyPts, WavyCols, Color.FromArgb(lineA, cr, cg, cb), lineW, closed: false, roundCap: true);
+                float lineW = (0.68f + (progress * 0.36f) + (rowEnergy * 0.22f) + (bounce * 0.12f)) * rs;
+                s.DrawPolyline(_wavyPts, WavyCols, Color.FromArgb(lineA, cr, cg, cb), lineW, closed: false, roundCap: false);
             }
+            s.SetAntialias(true);
         }
 
         // 4. TEXTURED SPHERE: 3D geodesic wireframe-over-black-core coral sphere with organic audio-reactive spikes

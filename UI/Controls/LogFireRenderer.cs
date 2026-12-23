@@ -393,7 +393,7 @@ namespace Soundflower.UI.Controls
                         trailX, trailY, px, py,
                         Color.FromArgb((int)(alpha * 0.55f), (int)sr, (int)(sg * 0.85f), (int)(sb * 0.55f)),
                         MathF.Max(0.75f, r * 0.95f),
-                        roundCap: true);
+                        roundCap: false);
                     s.FillEllipse(px, py, r, r, Color.FromArgb(alpha, (int)sr, (int)sg, (int)sb));
                 }
             }
