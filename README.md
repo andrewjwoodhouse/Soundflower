@@ -80,8 +80,8 @@ Powered by native Direct2D & DirectWrite COM interop (with automatic DirectX WAR
 ## Requirements
 
 - **OS**: Windows 10 or Windows 11 (`x64` or `ARM64`)
-- **Runtime**: [.NET 10 Desktop Runtime (`x64` or `ARM64`)](https://dotnet.microsoft.com/download/dotnet/10.0)
-- **Build**: [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) (to build from source)
+- **Runtime**: [.NET 10 Desktop Runtime (`x64` or `ARM64`)](https://dotnet.microsoft.com/download/dotnet/10.0) — required to run Soundflower and its installer. If it is not already installed on your PC, running `SoundflowerSetup.exe` (or `Soundflower.exe`) will automatically prompt you to download and install the matching runtime.
+- **Build**: [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) (only needed to build from source)
 
 ## Building from Source
 
