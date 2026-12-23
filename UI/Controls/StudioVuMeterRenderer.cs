@@ -57,6 +57,7 @@ namespace Soundflower.UI.Controls
         private bool _cachedGlow;
         private LargeVisualizerColorTheme _cachedTheme = (LargeVisualizerColorTheme)(-1);
         private uint[] _staticBg = [];
+        private int _staticBgVersion;
 
         // Cached layout geometry in buffer coordinates
         private RectangleF _leftFace;
@@ -108,8 +109,8 @@ namespace Soundflower.UI.Controls
                 RebuildStaticFaceplate(targetW, targetH, modernDark, dialGlow, options.ColorTheme);
             }
 
-            // 1. Blit cached photorealistic static studio console & dual VU faces
-            s.DrawBgraBuffer(_staticBg, _bufW, _bufH, 0, 0, w, h);
+            // 1. Blit cached photorealistic static studio console & dual VU faces (zero CPU->GPU re-upload after first frame!)
+            s.DrawBgraBuffer(_staticBg, _bufW, _bufH, 0, 0, w, h, _staticBgVersion);
 
             float sx = w / _bufW;
             float sy = h / _bufH;
@@ -320,6 +321,7 @@ namespace Soundflower.UI.Controls
 
             // Copy finished static studio faceplate into cached uint[] BGRA buffer
             CopyBitmapToUInt32(bmp, _staticBg, w, h);
+            _staticBgVersion++;
         }
 
         private void DrawStaticSingleMeter(Graphics g, RectangleF housing, RectangleF face, float bezel, bool modernDark, bool dialGlow)

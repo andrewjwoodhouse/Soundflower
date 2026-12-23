@@ -86,6 +86,9 @@ namespace Soundflower.UI.Controls
         private readonly SolidBrush _bgBrush = new(Theme.RecessedBg);
         private readonly Pen _borderPen = new(Theme.BorderSubtle, 1f);
         private readonly Pen _dividerPen = new(Color.FromArgb(28, 33, 43), 1f);
+        private GraphicsPath? _cachedOuterPath;
+        private int _cachedOuterW;
+        private int _cachedOuterH;
         private readonly Font _channelFont = new("Segoe UI Semibold", 6.8f, FontStyle.Regular);
         private readonly Font _overlayFont = new("Segoe UI Semibold", 7.0f, FontStyle.Regular);
         private readonly Font _vuBadgeFont = new("Segoe UI Semibold", 6.2f, FontStyle.Regular);
@@ -277,12 +280,29 @@ namespace Soundflower.UI.Controls
             float dt = (float)Math.Clamp((now - _lastVuTimestamp) / (double)Stopwatch.Frequency, 0.004, 0.08);
             _lastVuTimestamp = now;
 
+            float prevL = _vuLeftPos, prevR = _vuRightPos, prevPL = _vuLeftPeak, prevPR = _vuRightPeak;
+            bool prevClipL = _vuLeftClipHold > 0f, prevClipR = _vuRightClipHold > 0f;
+
             // Compute classic VU drive from low/mid musical body bands
             float leftTarget = ComputeVuTarget(_leftBands);
             float rightTarget = ComputeVuTarget(_rightBands);
 
             UpdateVuChannel(leftTarget, ref _vuLeftPos, ref _vuLeftVel, ref _vuLeftPeak, ref _vuLeftPeakHold, ref _vuLeftClipHold, dt, _options.VuBallistics);
             UpdateVuChannel(rightTarget, ref _vuRightPos, ref _vuRightVel, ref _vuRightPeak, ref _vuRightPeakHold, ref _vuRightClipHold, dt, _options.VuBallistics);
+
+            // Skip redundant GDI+ repaints when compact VU needles didn't move visibly (saves UI thread time on 200% DPI)
+            var style = CurrentPreset.Style;
+            if ((style == EqualizerStyleKind.AnalogVuMeters || style == EqualizerStyleKind.ModernVuMeters) &&
+                !IsOverlayActive &&
+                MathF.Abs(_vuLeftPos - prevL) < 0.0008f &&
+                MathF.Abs(_vuRightPos - prevR) < 0.0008f &&
+                MathF.Abs(_vuLeftPeak - prevPL) < 0.0008f &&
+                MathF.Abs(_vuRightPeak - prevPR) < 0.0008f &&
+                (_vuLeftClipHold > 0f) == prevClipL &&
+                (_vuRightClipHold > 0f) == prevClipR)
+            {
+                return;
+            }
 
             Invalidate();
         }
@@ -446,12 +466,16 @@ namespace Soundflower.UI.Controls
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
 
-            var outer = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
-            using (var path = Theme.CreateRoundedRect(outer, 7f))
+            if (_cachedOuterPath == null || _cachedOuterW != Width || _cachedOuterH != Height)
             {
-                g.FillPath(_bgBrush, path);
-                g.DrawPath(_borderPen, path);
+                _cachedOuterPath?.Dispose();
+                var outer = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
+                _cachedOuterPath = Theme.CreateRoundedRect(outer, 7f);
+                _cachedOuterW = Width;
+                _cachedOuterH = Height;
             }
+            g.FillPath(_bgBrush, _cachedOuterPath);
+            g.DrawPath(_borderPen, _cachedOuterPath);
 
             float scale = DeviceDpi / 96f;
             float padX = 6f * scale;
@@ -1051,6 +1075,8 @@ namespace Soundflower.UI.Controls
             {
                 _vuFaceCache?.Dispose();
                 _vuFaceCache = null;
+                _cachedOuterPath?.Dispose();
+                _cachedOuterPath = null;
                 DisposeVuDynamicPens();
                 _vuLedHaloBrush.Dispose();
                 _vuLedCoreBrush.Dispose();

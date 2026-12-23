@@ -1,9 +1,14 @@
+using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
+
 namespace Soundflower.Audio
 {
     /// <summary>
-    /// Fast, low-allocation stereo FFT analyzer that turns raw Left/Right audio samples into:
+    /// Fast, low-allocation stereo FFT analyzer with ARM64 NEON / x64 SSE SIMD butterflies and
+    /// lock-free FFT computation (the UI thread never blocks while FFTs execute). Turns raw Left/Right
+    /// audio samples into:
     /// - 16-band L/R graphic equalizer data with smooth ballistic decay and peak hold
-    /// - 32-band stereo spectrum, waveform snapshot, and bass/mid/treble/beat energy for Large Visualizations
+    /// - 32-band stereo spectrum, waveform snapshot, and bass/mid/treble/beat energy for Audio Visualizers
     /// </summary>
     public sealed class FftSpectrumAnalyzer
     {
@@ -27,36 +32,48 @@ namespace Soundflower.Audio
         private static readonly float[] TwiddleRe = BuildTwiddleTable(FftSize, isSin: false);
         private static readonly float[] TwiddleIm = BuildTwiddleTable(FftSize, isSin: true);
 
+        // Producer-only audio & FFT scratch buffers (exclusively accessed by OutputLoopbackWorker -> zero lock contention)
         private readonly float[] _ringLeft = new float[FftSize];
         private readonly float[] _ringRight = new float[FftSize];
         private int _ringWritePos;
         private int _samplesSinceLastFft;
-
-        // Dedicated continuous 4096-sample FIFO for lossless X-Y oscilloscope beam streaming
-        private const int OscRingSize = 4096;
-        private readonly float[] _oscRingLeft = new float[OscRingSize];
-        private readonly float[] _oscRingRight = new float[OscRingSize];
-        private long _oscWriteTotal;
-        private long _oscReadTotal;
+        private bool _ringHasSignal;
 
         private readonly float[] _window = new float[FftSize];
         private readonly float[] _fftReal = new float[FftSize];
         private readonly float[] _fftImag = new float[FftSize];
         private readonly float[] _fftMagSq = new float[FftSize / 2];
 
-        // 16-band compact EQ mapping
+        private readonly float[] _prodTargetLeft = new float[BandCount];
+        private readonly float[] _prodTargetRight = new float[BandCount];
+        private readonly float[] _prodLargeTargetLeft = new float[LargeBandCount];
+        private readonly float[] _prodLargeTargetRight = new float[LargeBandCount];
+        private readonly float[] _prodWaveLeft = new float[WaveSampleCount];
+        private readonly float[] _prodWaveRight = new float[WaveSampleCount];
+
+        // 16-band compact EQ mapping (producer-only)
         private readonly int[] _bandBinStart = new int[BandCount];
         private readonly int[] _bandBinEnd = new int[BandCount];
         private readonly float[] _bandTiltDb = new float[BandCount];
 
-        // 32-band large visualizer mapping
+        // 32-band large visualizer mapping (producer-only)
         private readonly int[] _largeBinStart = new int[LargeBandCount];
         private readonly int[] _largeBinEnd = new int[LargeBandCount];
         private readonly float[] _largeTiltDb = new float[LargeBandCount];
 
         private int _configuredSampleRate;
 
-        // 16-band state
+        // Shared handoff buffers protected by _sync (held for < 1 microsecond per handoff)
+        private const int OscRingSize = 4096;
+        private readonly float[] _oscRingLeft = new float[OscRingSize];
+        private readonly float[] _oscRingRight = new float[OscRingSize];
+        private long _oscWriteTotal;
+        private long _oscReadTotal;
+
+        private readonly float[] _snapWaveLeft = new float[WaveSampleCount];
+        private readonly float[] _snapWaveRight = new float[WaveSampleCount];
+
+        // 16-band consumer/shared state
         private readonly float[] _targetLeft = new float[BandCount];
         private readonly float[] _targetRight = new float[BandCount];
         private readonly float[] _displayLeft = new float[BandCount];
@@ -66,7 +83,7 @@ namespace Soundflower.Audio
         private readonly float[] _peakHoldLeft = new float[BandCount];
         private readonly float[] _peakHoldRight = new float[BandCount];
 
-        // 32-band large state
+        // 32-band large consumer/shared state
         private readonly float[] _largeTargetLeft = new float[LargeBandCount];
         private readonly float[] _largeTargetRight = new float[LargeBandCount];
         private readonly float[] _largeDisplayLeft = new float[LargeBandCount];
@@ -83,7 +100,6 @@ namespace Soundflower.Audio
 
         private long _lastAudioTicks;
         private bool _highFrameRateMode;
-        private bool _ringHasSignal;
 
         public bool HighFrameRateMode
         {
@@ -104,14 +120,11 @@ namespace Soundflower.Audio
         public void ConfigureSampleRate(int sampleRate)
         {
             if (sampleRate <= 0) sampleRate = 48000;
-            lock (_sync)
-            {
-                if (_configuredSampleRate == sampleRate) return;
-                _configuredSampleRate = sampleRate;
+            if (_configuredSampleRate == sampleRate) return;
+            _configuredSampleRate = sampleRate;
 
-                BuildBandTable(sampleRate, BandCount, _bandBinStart, _bandBinEnd, _bandTiltDb);
-                BuildBandTable(sampleRate, LargeBandCount, _largeBinStart, _largeBinEnd, _largeTiltDb);
-            }
+            BuildBandTable(sampleRate, BandCount, _bandBinStart, _bandBinEnd, _bandTiltDb);
+            BuildBandTable(sampleRate, LargeBandCount, _largeBinStart, _largeBinEnd, _largeTiltDb);
         }
 
         private static void BuildBandTable(int sampleRate, int count, int[] starts, int[] ends, float[] tiltDb)
@@ -146,20 +159,28 @@ namespace Soundflower.Audio
 
         public void Reset()
         {
+            Array.Clear(_ringLeft);
+            Array.Clear(_ringRight);
+            Array.Clear(_prodTargetLeft);
+            Array.Clear(_prodTargetRight);
+            Array.Clear(_prodLargeTargetLeft);
+            Array.Clear(_prodLargeTargetRight);
+            _ringWritePos = 0;
+            _samplesSinceLastFft = 0;
+            _ringHasSignal = false;
+
             lock (_sync)
             {
-                Array.Clear(_ringLeft);
-                Array.Clear(_ringRight);
                 Array.Clear(_oscRingLeft);
                 Array.Clear(_oscRingRight);
+                Array.Clear(_snapWaveLeft);
+                Array.Clear(_snapWaveRight);
                 Array.Clear(_targetLeft);
                 Array.Clear(_targetRight);
                 Array.Clear(_largeTargetLeft);
                 Array.Clear(_largeTargetRight);
-                _ringWritePos = 0;
                 _oscWriteTotal = 0;
                 _oscReadTotal = 0;
-                _samplesSinceLastFft = 0;
             }
         }
 
@@ -167,20 +188,30 @@ namespace Soundflower.Audio
         {
             if (count <= 0) return;
 
-            lock (_sync)
+            bool hadSignal = _ringHasSignal;
+            if (hadSignal)
             {
-                // Avoid running 1024-pt FFTs on pure silence; clear ring once on transition so old samples don't bleed on resume
-                if (_ringHasSignal)
+                Array.Clear(_ringLeft);
+                Array.Clear(_ringRight);
+                Array.Clear(_prodTargetLeft);
+                Array.Clear(_prodTargetRight);
+                Array.Clear(_prodLargeTargetLeft);
+                Array.Clear(_prodLargeTargetRight);
+                _ringHasSignal = false;
+            }
+            _samplesSinceLastFft = 0;
+
+            if (hadSignal)
+            {
+                lock (_sync)
                 {
-                    Array.Clear(_ringLeft);
-                    Array.Clear(_ringRight);
-                    _ringHasSignal = false;
+                    Array.Clear(_targetLeft);
+                    Array.Clear(_targetRight);
+                    Array.Clear(_largeTargetLeft);
+                    Array.Clear(_largeTargetRight);
+                    Array.Clear(_snapWaveLeft);
+                    Array.Clear(_snapWaveRight);
                 }
-                Array.Clear(_targetLeft);
-                Array.Clear(_targetRight);
-                Array.Clear(_largeTargetLeft);
-                Array.Clear(_largeTargetRight);
-                _samplesSinceLastFft = 0;
             }
         }
 
@@ -189,39 +220,68 @@ namespace Soundflower.Audio
             if (count <= 0) return;
 
             int hopSize = HighFrameRateMode ? SmoothHopSize : StandardHopSize;
+            _ringHasSignal = true;
+            if (_configuredSampleRate != sampleRate)
+            {
+                ConfigureSampleRate(sampleRate);
+            }
 
+            // 1. Run ring updates and both 1024-pt SIMD FFTs completely OUTSIDE lock (_sync) so UI never stalls
+            bool ranFft = false;
+            int writePos = _ringWritePos;
+            const int mask = FftSize - 1;
+
+            for (int i = 0; i < count; i++)
+            {
+                _ringLeft[writePos] = left[i];
+                _ringRight[writePos] = right[i];
+                writePos = (writePos + 1) & mask;
+                _samplesSinceLastFft++;
+
+                if (_samplesSinceLastFft >= hopSize)
+                {
+                    _samplesSinceLastFft = 0;
+                    _ringWritePos = writePos;
+                    ComputeChannelBands(_ringLeft, _prodTargetLeft, _prodLargeTargetLeft);
+                    ComputeChannelBands(_ringRight, _prodTargetRight, _prodLargeTargetRight);
+                    ranFft = true;
+                }
+            }
+            _ringWritePos = writePos;
+
+            // Prepare decimated 128-sample waveform snapshot outside the lock
+            const int stride = FftSize / WaveSampleCount; // 8
+            for (int i = 0; i < WaveSampleCount; i++)
+            {
+                int idx = (writePos + (i * stride)) & mask;
+                _prodWaveLeft[i] = _ringLeft[idx];
+                _prodWaveRight[i] = _ringRight[idx];
+            }
+
+            // 2. Micro-lock (< 1 us) only to publish ready results to UI consumer
             lock (_sync)
             {
-                _ringHasSignal = true;
-                if (_configuredSampleRate != sampleRate)
+                if (ranFft)
                 {
-                    ConfigureSampleRate(sampleRate);
+                    Array.Copy(_prodTargetLeft, _targetLeft, BandCount);
+                    Array.Copy(_prodTargetRight, _targetRight, BandCount);
+                    Array.Copy(_prodLargeTargetLeft, _largeTargetLeft, LargeBandCount);
+                    Array.Copy(_prodLargeTargetRight, _largeTargetRight, LargeBandCount);
                 }
 
+                Array.Copy(_prodWaveLeft, _snapWaveLeft, WaveSampleCount);
+                Array.Copy(_prodWaveRight, _snapWaveRight, WaveSampleCount);
+
+                long oscW = _oscWriteTotal;
+                const int oscMask = OscRingSize - 1;
                 for (int i = 0; i < count; i++)
                 {
-                    float l = left[i];
-                    float r = right[i];
-
-                    _ringLeft[_ringWritePos] = l;
-                    _ringRight[_ringWritePos] = r;
-                    _ringWritePos = (_ringWritePos + 1) & (FftSize - 1);
-
-                    int oscIdx = (int)(_oscWriteTotal & (OscRingSize - 1));
-                    _oscRingLeft[oscIdx] = l;
-                    _oscRingRight[oscIdx] = r;
-                    _oscWriteTotal++;
-
-                    _samplesSinceLastFft++;
-
-                    if (_samplesSinceLastFft >= hopSize)
-                    {
-                        _samplesSinceLastFft = 0;
-                        ComputeChannelBands(_ringLeft, _targetLeft, _largeTargetLeft);
-                        ComputeChannelBands(_ringRight, _targetRight, _largeTargetRight);
-                    }
+                    int oscIdx = (int)(oscW & oscMask);
+                    _oscRingLeft[oscIdx] = left[i];
+                    _oscRingRight[oscIdx] = right[i];
+                    oscW++;
                 }
-
+                _oscWriteTotal = oscW;
                 _lastAudioTicks = Environment.TickCount64;
             }
         }
@@ -348,14 +408,8 @@ namespace Soundflower.Audio
                 }
                 else
                 {
-                    int stride = FftSize / WaveSampleCount; // 8
-                    int startPos = _ringWritePos;
-                    for (int i = 0; i < WaveSampleCount; i++)
-                    {
-                        int idx = (startPos + (i * stride)) & (FftSize - 1);
-                        frame.LeftWave[i] = _ringLeft[idx];
-                        frame.RightWave[i] = _ringRight[idx];
-                    }
+                    Array.Copy(_snapWaveLeft, frame.LeftWave, WaveSampleCount);
+                    Array.Copy(_snapWaveRight, frame.RightWave, WaveSampleCount);
 
                     long unread = _oscWriteTotal - _oscReadTotal;
                     if (unread > 0)
@@ -438,15 +492,34 @@ namespace Soundflower.Audio
 
             RunRadix2FftPrecomputed(re, im);
 
-            // Compute squared normalized magnitude once for all positive-frequency bins
+            // Compute squared normalized magnitude using 128-bit SIMD (ARM64 NEON / x64 SSE)
             const float normSq = (2f / FftSize) * (2f / FftSize);
             float[] magSq = _fftMagSq;
             int half = FftSize / 2;
-            for (int bin = 0; bin < half; bin++)
+
+            if (Vector128.IsHardwareAccelerated)
             {
-                float r = re[bin];
-                float m = im[bin];
-                magSq[bin] = ((r * r) + (m * m)) * normSq;
+                Vector128<float> vNormSq = Vector128.Create(normSq);
+                ref float reRef = ref MemoryMarshal.GetArrayDataReference(re);
+                ref float imRef = ref MemoryMarshal.GetArrayDataReference(im);
+                ref float magRef = ref MemoryMarshal.GetArrayDataReference(magSq);
+
+                for (int bin = 0; bin < half; bin += 4)
+                {
+                    Vector128<float> vr = Vector128.LoadUnsafe(ref reRef, (nuint)bin);
+                    Vector128<float> vm = Vector128.LoadUnsafe(ref imRef, (nuint)bin);
+                    Vector128<float> vMag = ((vr * vr) + (vm * vm)) * vNormSq;
+                    Vector128.StoreUnsafe(vMag, ref magRef, (nuint)bin);
+                }
+            }
+            else
+            {
+                for (int bin = 0; bin < half; bin++)
+                {
+                    float r = re[bin];
+                    float m = im[bin];
+                    magSq[bin] = ((r * r) + (m * m)) * normSq;
+                }
             }
 
             FillBandMagnitudes(_bandBinStart, _bandBinEnd, _bandTiltDb, out16);
@@ -455,7 +528,7 @@ namespace Soundflower.Audio
 
         private void FillBandMagnitudes(int[] starts, int[] ends, float[] tiltDb, float[] outputBands)
         {
-            const float dbSpan = MaxDb - MinDb;
+            const float invDbSpan = 1f / (MaxDb - MinDb);
             float[] magSq = _fftMagSq;
 
             for (int b = 0; b < outputBands.Length; b++)
@@ -479,7 +552,7 @@ namespace Soundflower.Audio
                 float combined = (rms * 0.65f) + (maxMag * 0.35f);
 
                 float db = (20f * MathF.Log10(combined + 1e-6f)) + tiltDb[b];
-                float normalized = Math.Clamp((db - MinDb) / dbSpan, 0f, 1f);
+                float normalized = Math.Clamp((db - MinDb) * invDbSpan, 0f, 1f);
 
                 outputBands[b] = normalized >= outputBands[b]
                     ? normalized
@@ -531,33 +604,70 @@ namespace Soundflower.Audio
             float[] twRe = TwiddleRe;
             float[] twIm = TwiddleIm;
             int twOffset = 0;
+            bool useSimd = Vector128.IsHardwareAccelerated;
+
+            ref float realRef = ref MemoryMarshal.GetArrayDataReference(real);
+            ref float imagRef = ref MemoryMarshal.GetArrayDataReference(imag);
+            ref float twReRef = ref MemoryMarshal.GetArrayDataReference(twRe);
+            ref float twImRef = ref MemoryMarshal.GetArrayDataReference(twIm);
 
             for (int len = 2; len <= n; len <<= 1)
             {
                 int halfLen = len >> 1;
 
-                for (int i = 0; i < n; i += len)
+                if (useSimd && halfLen >= 4)
                 {
-                    for (int k = 0; k < halfLen; k++)
+                    // 80% of all FFT stages (len = 8..1024) execute 4 complex butterflies per ARM64 NEON / x64 SSE op
+                    for (int i = 0; i < n; i += len)
                     {
-                        int uIdx = i + k;
-                        int vIdx = uIdx + halfLen;
+                        for (int k = 0; k < halfLen; k += 4)
+                        {
+                            nuint uIdx = (nuint)(i + k);
+                            nuint vIdx = (nuint)(i + k + halfLen);
+                            nuint tIdx = (nuint)(twOffset + k);
 
-                        float wRe = twRe[twOffset + k];
-                        float wIm = twIm[twOffset + k];
+                            Vector128<float> wRe = Vector128.LoadUnsafe(ref twReRef, tIdx);
+                            Vector128<float> wIm = Vector128.LoadUnsafe(ref twImRef, tIdx);
+                            Vector128<float> uRe = Vector128.LoadUnsafe(ref realRef, uIdx);
+                            Vector128<float> uIm = Vector128.LoadUnsafe(ref imagRef, uIdx);
+                            Vector128<float> vRawRe = Vector128.LoadUnsafe(ref realRef, vIdx);
+                            Vector128<float> vRawIm = Vector128.LoadUnsafe(ref imagRef, vIdx);
 
-                        float uRe = real[uIdx];
-                        float uIm = imag[uIdx];
-                        float vRawRe = real[vIdx];
-                        float vRawIm = imag[vIdx];
+                            Vector128<float> vRe = (vRawRe * wRe) - (vRawIm * wIm);
+                            Vector128<float> vIm = (vRawRe * wIm) + (vRawIm * wRe);
 
-                        float vRe = (vRawRe * wRe) - (vRawIm * wIm);
-                        float vIm = (vRawRe * wIm) + (vRawIm * wRe);
+                            Vector128.StoreUnsafe(uRe + vRe, ref realRef, uIdx);
+                            Vector128.StoreUnsafe(uIm + vIm, ref imagRef, uIdx);
+                            Vector128.StoreUnsafe(uRe - vRe, ref realRef, vIdx);
+                            Vector128.StoreUnsafe(uIm - vIm, ref imagRef, vIdx);
+                        }
+                    }
+                }
+                else
+                {
+                    for (int i = 0; i < n; i += len)
+                    {
+                        for (int k = 0; k < halfLen; k++)
+                        {
+                            int uIdx = i + k;
+                            int vIdx = uIdx + halfLen;
 
-                        real[uIdx] = uRe + vRe;
-                        imag[uIdx] = uIm + vIm;
-                        real[vIdx] = uRe - vRe;
-                        imag[vIdx] = uIm - vIm;
+                            float wRe = twRe[twOffset + k];
+                            float wIm = twIm[twOffset + k];
+
+                            float uRe = real[uIdx];
+                            float uIm = imag[uIdx];
+                            float vRawRe = real[vIdx];
+                            float vRawIm = imag[vIdx];
+
+                            float vRe = (vRawRe * wRe) - (vRawIm * wIm);
+                            float vIm = (vRawRe * wIm) + (vRawIm * wRe);
+
+                            real[uIdx] = uRe + vRe;
+                            imag[uIdx] = uIm + vIm;
+                            real[vIdx] = uRe - vRe;
+                            imag[vIdx] = uIm - vIm;
+                        }
                     }
                 }
 

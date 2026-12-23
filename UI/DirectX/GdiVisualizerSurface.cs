@@ -153,7 +153,7 @@ namespace Soundflower.UI.DirectX
             _g.DrawString(text, _captionFont, textBrush, rect.X + 5f, rect.Y + 2f);
         }
 
-        public void DrawBgraBuffer(uint[] bgraPixels, int bufWidth, int bufHeight, float dstX, float dstY, float dstW, float dstH)
+        public void DrawBgraBuffer(uint[] bgraPixels, int bufWidth, int bufHeight, float dstX, float dstY, float dstW, float dstH, int bufferVersion = -1)
         {
             if (bufWidth <= 0 || bufHeight <= 0 || bgraPixels.Length < bufWidth * bufHeight) return;
 

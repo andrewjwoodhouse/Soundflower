@@ -127,13 +127,33 @@ namespace Soundflower.UI.Controls
 
             float[] bx = BaseX, by = BaseY, bz = BaseZ, bandPos = BaseBandPos;
             float[] sx = _sx, sy = _sy, sz = _sz, vr = _vr, vg = _vg, vb = _vb;
+            float invNormSpan = 1f / (coreRadius + (maxSpikeExtent * 0.82f));
+            float glowMul = highGlow ? 1.20f : 1.0f;
+            float bassMidBoost = 0.84f + (bass * 0.24f) + (mid * 0.14f);
+            int bandsM1 = bands - 1;
 
-            // 1. Displace, rotate, project, and shade all 10,242 geodesic vertices
+            // 1. Displace, rotate, project, and shade geodesic vertices (skip expensive noise/shading on hidden deep-backside vertices)
             for (int i = 0; i < bx.Length; i++)
             {
                 float nx = bx[i];
                 float ny = by[i];
                 float nz = bz[i];
+
+                // Pre-rotate unit normal into view space to cull deep back-facing vertices hidden behind the opaque sphere core
+                float urx = (nx * cosY) + (nz * sinY);
+                float urz1 = (-nx * sinY) + (nz * cosY);
+                float ury = (ny * cosX) - (urz1 * sinX);
+                float urz = (ny * sinX) + (urz1 * cosX);
+
+                if (urz < -0.52f)
+                {
+                    float bInvZ = projScale / (camDist - (urz * coreRadius));
+                    sx[i] = half + (urx * coreRadius * bInvZ);
+                    sy[i] = half + (ury * coreRadius * bInvZ);
+                    sz[i] = urz * coreRadius;
+                    vr[i] = 0f; vg[i] = 0f; vb[i] = 0f;
+                    continue;
+                }
 
                 // Smooth 3D Perlin noise at coral-finger frequency for lush rounded-tip anemone spikes & meandering ridges
                 const float freq1 = 4.35f;
@@ -144,20 +164,14 @@ namespace Soundflower.UI.Controls
                 float lobe = rawLobe > 0f ? (rawLobe * MathF.Sqrt(MathF.Sqrt(rawLobe))) : 0f;
 
                 // Smooth audio frequency reactivity per lobe
-                int band = Math.Clamp((int)(bandPos[i] * (bands - 1)), 0, bands - 1);
+                int band = Math.Clamp((int)(bandPos[i] * bandsM1), 0, bandsM1);
                 float localSpec = spec[band];
-                float heightNorm = Math.Clamp(lobe * (0.84f + (localSpec * 0.52f) + (bass * 0.24f) + (mid * 0.14f)), 0f, 1.32f);
+                float heightNorm = Math.Clamp(lobe * (bassMidBoost + (localSpec * 0.52f)), 0f, 1.32f);
 
                 float rad = coreRadius + (heightNorm * maxSpikeExtent);
-
-                // Rotate into view space (X right, Y down in screen coordinates, +Z toward viewer)
-                float px3 = nx * rad;
-                float py3 = ny * rad;
-                float pz3 = nz * rad;
-                float rx = (px3 * cosY) + (pz3 * sinY);
-                float rz1 = (-px3 * sinY) + (pz3 * cosY);
-                float ry = (py3 * cosX) - (rz1 * sinX);
-                float rz = (py3 * sinX) + (rz1 * cosX);
+                float rx = urx * rad;
+                float ry = ury * rad;
+                float rz = urz * rad;
 
                 // Perspective projection
                 float invZ = projScale / (camDist - rz);
@@ -167,10 +181,8 @@ namespace Soundflower.UI.Controls
 
                 // Spatial vertical rainbow gradient in view space:
                 // Top = fiery orange-red -> Upper = golden yellow -> Mid = vibrant lime-green -> Lower = aqua -> Bottom = royal blue
-                float normSpan = coreRadius + (maxSpikeExtent * 0.82f);
-                float vGrad = Math.Clamp((ry / normSpan) * 0.58f + 0.5f, 0f, 1f);
-                // Slight horizontal/depth hue richness so neighboring spikes subtly shift tone
-                float hueJitter = (rx / normSpan) * 0.055f;
+                float vGrad = Math.Clamp((ry * invNormSpan) * 0.58f + 0.5f, 0f, 1f);
+                float hueJitter = (rx * invNormSpan) * 0.055f;
                 float gradPos = Math.Clamp(vGrad + hueJitter, 0f, 1f);
 
                 EvaluatePalette(gradPos, theme, out float pr, out float pg, out float pb);
@@ -178,11 +190,9 @@ namespace Soundflower.UI.Controls
                 // Deep pitch-black crevices at base radius -> bright luminous color climbing up each coral finger
                 float aoLin = Math.Clamp((heightNorm - 0.04f) * (1f / 0.52f), 0f, 1f);
                 float ao = aoLin * (0.85f + (0.15f * aoLin));
-                // Depth cue: keep outer silhouette bright while foreground spikes pop with crisp 3D depth
-                float depthCue = Math.Clamp((rz / normSpan) * 0.22f + 0.94f, 0.72f, 1.16f);
+                float depthCue = Math.Clamp((rz * invNormSpan) * 0.22f + 0.94f, 0.72f, 1.16f);
                 float tipRaw = glowingTips ? Math.Clamp(heightNorm - 0.36f, 0f, 0.9f) : 0f;
                 float tipBoost = tipRaw > 0f ? (1f + (tipRaw * MathF.Sqrt(MathF.Sqrt(tipRaw)) * 0.38f)) : 1f;
-                float glowMul = highGlow ? 1.20f : 1.0f;
 
                 float shade = ao * depthCue * tipBoost * glowMul;
                 vr[i] = MathF.Min(255f, pr * shade);

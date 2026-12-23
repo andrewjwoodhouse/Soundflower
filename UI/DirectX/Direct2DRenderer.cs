@@ -17,7 +17,7 @@ namespace Soundflower.UI.DirectX
         void FillEllipse(float cx, float cy, float rx, float ry, Color color);
         void DrawCenteredOverlayText(string text, float centerX, float centerY, float maxW, float maxH, Color textColor, Color bgColor, Color borderColor, float dpiScale);
         void DrawCaptionText(string text, float x, float bottomY, Color textColor, Color bgColor, float dpiScale);
-        void DrawBgraBuffer(uint[] bgraPixels, int bufWidth, int bufHeight, float dstX, float dstY, float dstW, float dstH);
+        void DrawBgraBuffer(uint[] bgraPixels, int bufWidth, int bufHeight, float dstX, float dstY, float dstW, float dstH, int bufferVersion = -1);
     }
 
     internal enum DirectXBackendMode
@@ -60,6 +60,10 @@ namespace Soundflower.UI.DirectX
         // Cap internal software WARP back-buffer pixels on 200%+ High-DPI displays (e.g. 2880x1920 OLED)
         // so WARP rasterizes smoothly while DWM hardware-upscales to full native display size for free.
         private const double MaxWarpBackBufferPixels = 1_382_400.0; // ~1440x960
+        // On ARM64 GPUs (e.g. Qualcomm Adreno over D3D11On12), cap ultra-high-DPI Full Screen (>2.46M px, e.g. 2880x1920)
+        // to ~1920x1280 for 2.25x lower fillrate/tile pressure while keeping docked & windowed modes 100% native 1:1.
+        private const double MaxArm64GpuBackBufferPixels = 2_457_600.0; // ~1920x1280
+        private static readonly bool IsArm64Process = RuntimeInformation.ProcessArchitecture == Architecture.Arm64;
 
         private const int LinearBrushCacheSize = 16;
         private const int RadialBrushCacheSize = 8;
@@ -179,6 +183,8 @@ namespace Soundflower.UI.DirectX
         private IntPtr _dynamicBitmap;
         private uint _dynamicBitmapW;
         private uint _dynamicBitmapH;
+        private object? _dynamicBitmapSource;
+        private int _dynamicBitmapVersion = -1;
         private IntPtr _roundStrokeStyle;
         private IntPtr _overlayTextFormat;
         private IntPtr _captionTextFormat;
@@ -256,18 +262,17 @@ namespace Soundflower.UI.DirectX
 
         private static (uint PixelW, uint PixelH) ComputeBackBufferSize(uint logicalW, uint logicalH, bool isSoftwareWarp)
         {
-            if (!isSoftwareWarp)
-            {
-                return (logicalW, logicalH);
-            }
+            double maxPixels = isSoftwareWarp
+                ? MaxWarpBackBufferPixels
+                : (IsArm64Process ? MaxArm64GpuBackBufferPixels : double.MaxValue);
 
             double totalPixels = (double)logicalW * logicalH;
-            if (totalPixels <= MaxWarpBackBufferPixels)
+            if (totalPixels <= maxPixels)
             {
                 return (logicalW, logicalH);
             }
 
-            double scale = Math.Sqrt(MaxWarpBackBufferPixels / totalPixels);
+            double scale = Math.Sqrt(maxPixels / totalPixels);
             uint pw = (uint)Math.Max(64, Math.Round(logicalW * scale));
             uint ph = (uint)Math.Max(64, Math.Round(logicalH * scale));
             return (pw, ph);
@@ -845,7 +850,7 @@ namespace Soundflower.UI.DirectX
             DrawTextNative(text, _captionTextFormat, x + (7f * dpiScale), y, estW - (10f * dpiScale), pillH, textColor);
         }
 
-        public void DrawBgraBuffer(uint[] bgraPixels, int bufWidth, int bufHeight, float dstX, float dstY, float dstW, float dstH)
+        public void DrawBgraBuffer(uint[] bgraPixels, int bufWidth, int bufHeight, float dstX, float dstY, float dstW, float dstH, int bufferVersion = -1)
         {
             if (!IsReady || bufWidth <= 0 || bufHeight <= 0 || bgraPixels.Length < bufWidth * bufHeight)
             {
@@ -854,45 +859,61 @@ namespace Soundflower.UI.DirectX
 
             uint bw = (uint)bufWidth;
             uint bh = (uint)bufHeight;
-            uint pitch = bw * 4u;
 
-            fixed (uint* pPixels = bgraPixels)
+            // Fast zero-upload path for static cached faceplates & calibration grids already resident in GPU VRAM
+            bool alreadyResident = bufferVersion >= 0 &&
+                _dynamicBitmap != IntPtr.Zero &&
+                _dynamicBitmapW == bw &&
+                _dynamicBitmapH == bh &&
+                _dynamicBitmapVersion == bufferVersion &&
+                ReferenceEquals(_dynamicBitmapSource, bgraPixels);
+
+            if (!alreadyResident)
             {
-                if (_dynamicBitmap == IntPtr.Zero || _dynamicBitmapW != bw || _dynamicBitmapH != bh)
+                uint pitch = bw * 4u;
+                fixed (uint* pPixels = bgraPixels)
                 {
-                    ComRelease(ref _dynamicBitmap);
-                    _fnCopyFromMemory = null;
-                    _dynamicBitmapW = 0;
-                    _dynamicBitmapH = 0;
-
-                    var sz = new D2D1SizeU { Width = bw, Height = bh };
-                    var props = new D2D1BitmapProperties
+                    if (_dynamicBitmap == IntPtr.Zero || _dynamicBitmapW != bw || _dynamicBitmapH != bh)
                     {
-                        PixelFormat = new D2D1PixelFormat { Format = DXGI_FORMAT_B8G8R8A8_UNORM, AlphaMode = D2D1_ALPHA_MODE_IGNORE },
-                        DpiX = 96f,
-                        DpiY = 96f
-                    };
+                        ComRelease(ref _dynamicBitmap);
+                        _fnCopyFromMemory = null;
+                        _dynamicBitmapW = 0;
+                        _dynamicBitmapH = 0;
+                        _dynamicBitmapSource = null;
+                        _dynamicBitmapVersion = -1;
 
-                    var createBmpFn = (delegate* unmanaged[Stdcall]<IntPtr, D2D1SizeU, IntPtr, uint, D2D1BitmapProperties*, IntPtr*, int>)
-                        GetVTableSlot(_renderTarget, 4);
-                    IntPtr bmp = IntPtr.Zero;
-                    if (createBmpFn(_renderTarget, sz, (IntPtr)pPixels, pitch, &props, &bmp) != 0 || bmp == IntPtr.Zero)
-                    {
-                        return;
+                        var sz = new D2D1SizeU { Width = bw, Height = bh };
+                        var props = new D2D1BitmapProperties
+                        {
+                            PixelFormat = new D2D1PixelFormat { Format = DXGI_FORMAT_B8G8R8A8_UNORM, AlphaMode = D2D1_ALPHA_MODE_IGNORE },
+                            DpiX = 96f,
+                            DpiY = 96f
+                        };
+
+                        var createBmpFn = (delegate* unmanaged[Stdcall]<IntPtr, D2D1SizeU, IntPtr, uint, D2D1BitmapProperties*, IntPtr*, int>)
+                            GetVTableSlot(_renderTarget, 4);
+                        IntPtr bmp = IntPtr.Zero;
+                        if (createBmpFn(_renderTarget, sz, (IntPtr)pPixels, pitch, &props, &bmp) != 0 || bmp == IntPtr.Zero)
+                        {
+                            return;
+                        }
+
+                        _dynamicBitmap = bmp;
+                        _fnCopyFromMemory = (delegate* unmanaged[Stdcall]<IntPtr, IntPtr, void*, uint, int>)GetVTableSlot(bmp, 10);
+                        _dynamicBitmapW = bw;
+                        _dynamicBitmapH = bh;
                     }
-
-                    _dynamicBitmap = bmp;
-                    _fnCopyFromMemory = (delegate* unmanaged[Stdcall]<IntPtr, IntPtr, void*, uint, int>)GetVTableSlot(bmp, 10);
-                    _dynamicBitmapW = bw;
-                    _dynamicBitmapH = bh;
-                }
-                else
-                {
-                    if (_fnCopyFromMemory(_dynamicBitmap, IntPtr.Zero, pPixels, pitch) != 0)
+                    else
                     {
-                        return;
+                        if (_fnCopyFromMemory(_dynamicBitmap, IntPtr.Zero, pPixels, pitch) != 0)
+                        {
+                            return;
+                        }
                     }
                 }
+
+                _dynamicBitmapSource = bufferVersion >= 0 ? bgraPixels : null;
+                _dynamicBitmapVersion = bufferVersion;
             }
 
             var dstRect = new D2D1RectF { Left = dstX, Top = dstY, Right = dstX + dstW, Bottom = dstY + dstH };
@@ -962,6 +983,8 @@ namespace Soundflower.UI.DirectX
             _fnCopyFromMemory = null;
             _dynamicBitmapW = 0;
             _dynamicBitmapH = 0;
+            _dynamicBitmapSource = null;
+            _dynamicBitmapVersion = -1;
             ComRelease(ref _solidBrush);
             ComRelease(ref _renderTarget);
             _hasSolidColor = false;

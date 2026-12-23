@@ -76,8 +76,8 @@ namespace Soundflower.UI.DirectX
         public void DrawCaptionText(string text, float x, float bottomY, Color textColor, Color bgColor, float dpiScale)
             => _inner.DrawCaptionText(text, x, bottomY, textColor, bgColor, dpiScale);
 
-        public void DrawBgraBuffer(uint[] bgraPixels, int bufWidth, int bufHeight, float dstX, float dstY, float dstW, float dstH)
-            => _inner.DrawBgraBuffer(bgraPixels, bufWidth, bufHeight, dstX, dstY, dstW, dstH);
+        public void DrawBgraBuffer(uint[] bgraPixels, int bufWidth, int bufHeight, float dstX, float dstY, float dstW, float dstH, int bufferVersion = -1)
+            => _inner.DrawBgraBuffer(bgraPixels, bufWidth, bufHeight, dstX, dstY, dstW, dstH, bufferVersion);
 
         private Color MapColor(Color c, bool boostGlow)
         {
@@ -133,8 +133,9 @@ namespace Soundflower.UI.DirectX
             float tg = p1g + ((p2g - p1g) * mix);
             float tb = p1b + ((p2b - p1b) * mix);
 
-            // Scale by perceived luminance while lifting bright near-white highlights cleanly
-            float brightness = MathF.Pow(Math.Clamp(luma * 1.18f, 0f, 1f), 0.92f);
+            // Scale by perceived luminance while lifting bright near-white highlights cleanly (fast Pow(x, 0.92) approx)
+            float clampedLuma = Math.Clamp(luma * 1.18f, 0f, 1f);
+            float brightness = (clampedLuma * 0.84f) + (MathF.Sqrt(clampedLuma) * 0.16f);
             float highlight = MathF.Max(0f, (luma - 0.72f) / 0.28f) * (1f - (sat * 0.45f));
 
             int outR = Math.Clamp((int)((tr * brightness) + ((255f - tr * brightness) * highlight * 0.72f)), 0, 255);

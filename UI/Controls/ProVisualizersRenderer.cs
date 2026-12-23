@@ -47,6 +47,7 @@ namespace Soundflower.UI.Controls
         private int _rtaGridH;
         private bool _rtaGridEnabled;
         private uint[] _rtaGridPixels = [];
+        private int _rtaGridVersion;
 
         // ==================== 3. 3D AUDIO TERRAIN STATE ====================
         private const int TerrainRows = 64;
@@ -345,8 +346,8 @@ namespace Soundflower.UI.Controls
                 RebuildRtaGrid(gridW, gridH, showGrid);
             }
 
-            // 1. Blit cached studio mastering calibration grid & axis labels
-            s.DrawBgraBuffer(_rtaGridPixels, _rtaGridW, _rtaGridH, 0, 0, w, h);
+            // 1. Blit cached studio mastering calibration grid & axis labels (zero CPU->GPU re-upload after first frame!)
+            s.DrawBgraBuffer(_rtaGridPixels, _rtaGridW, _rtaGridH, 0, 0, w, h, _rtaGridVersion);
 
             GetRtaPlotArea(w, h, showGrid, out float plotX, out float plotY, out float plotW, out float plotH);
             float bottomY = plotY + plotH;
@@ -536,6 +537,7 @@ namespace Soundflower.UI.Controls
             }
 
             CopyBitmapToUInt32(bmp, _rtaGridPixels, w, h);
+            _rtaGridVersion++;
         }
 
         // ==================== 3. 3D AUDIO TERRAIN (SOLID OCCLUDED TOPOGRAPHIC MOUNTAINS) ====================
