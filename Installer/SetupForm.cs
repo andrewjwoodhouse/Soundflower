@@ -32,6 +32,8 @@ namespace SoundflowerSetup
         private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
 
         private readonly bool _uninstallMode;
+        private readonly Label _lblDesc;
+        private readonly Label _lblLocTitle;
         private readonly TextBox _txtPath;
         private readonly Button _btnBrowse;
         private readonly CheckBox _chkStartMenu;
@@ -45,16 +47,35 @@ namespace SoundflowerSetup
         private readonly Button _btnSecondary;
         private readonly Button _btnCloseHeader;
 
+        // Shared fonts disposed cleanly with the form
+        private readonly Font _closeBtnFont = new("Segoe UI", 11f, FontStyle.Regular);
+        private readonly Font _descFont = new("Segoe UI", 9.2f, FontStyle.Regular);
+        private readonly Font _sectionFont = new("Segoe UI Semibold", 8.6f, FontStyle.Regular);
+        private readonly Font _inputFont = new("Segoe UI", 9.3f, FontStyle.Regular);
+        private readonly Font _browseFont = new("Segoe UI", 8.8f, FontStyle.Regular);
+        private readonly Font _checkFont = new("Segoe UI", 8.9f, FontStyle.Regular);
+        private readonly Font _statusFont = new("Segoe UI", 8.5f, FontStyle.Regular);
+        private readonly Font _secondaryBtnFont = new("Segoe UI", 9f, FontStyle.Regular);
+        private readonly Font _primaryBtnFont = new("Segoe UI Semibold", 9.2f, FontStyle.Regular);
+        private readonly Font _headerTitleFont = new("Segoe UI Semibold", 12.5f, FontStyle.Regular);
+        private readonly Font _headerSubFont = new("Segoe UI", 8.4f, FontStyle.Regular);
+
+        private int _progressPercent;
         private bool _completed;
         private bool _busy;
+        private bool _centeredOnce;
+
+        private float DpiScale => DeviceDpi / 96f;
+        private int S(float logicalPx) => (int)MathF.Round(logicalPx * DpiScale);
+        private float Sf(float logicalPx) => logicalPx * DpiScale;
 
         public SetupForm(bool uninstallMode)
         {
             _uninstallMode = uninstallMode;
 
+            AutoScaleMode = AutoScaleMode.None;
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(480, uninstallMode ? 248 : 356);
             BackColor = BgWindow;
             ForeColor = TextPrimary;
             DoubleBuffered = true;
@@ -76,8 +97,7 @@ namespace SoundflowerSetup
                 FlatStyle = FlatStyle.Flat,
                 ForeColor = TextSecondary,
                 BackColor = BgHeader,
-                Font = new Font("Segoe UI", 11f, FontStyle.Regular),
-                Bounds = new Rectangle(ClientSize.Width - 36, 4, 30, 26),
+                Font = _closeBtnFont,
                 Cursor = Cursors.Hand,
                 TabStop = false
             };
@@ -86,42 +106,32 @@ namespace SoundflowerSetup
             _btnCloseHeader.Click += (_, _) => { if (!_busy) Close(); };
             Controls.Add(_btnCloseHeader);
 
-            int y = 78;
-
-            var lblDesc = new Label
+            _lblDesc = new Label
             {
-                Location = new Point(24, y),
-                Size = new Size(432, 34),
-                Font = new Font("Segoe UI", 9.2f),
+                Font = _descFont,
                 ForeColor = TextSecondary,
                 BackColor = BgWindow,
                 Text = uninstallMode
                     ? $"Remove Soundflower {InstallerEngine.AppVersion}, its shortcuts, and Windows startup entry from this computer."
                     : "Choose where to install Soundflower. Administrator access is used to install cleanly into Program Files."
             };
-            Controls.Add(lblDesc);
-            y += 42;
+            Controls.Add(_lblDesc);
 
-            var lblLocTitle = new Label
+            _lblLocTitle = new Label
             {
-                Location = new Point(24, y),
-                Size = new Size(200, 18),
-                Font = new Font("Segoe UI Semibold", 8.6f),
+                Font = _sectionFont,
                 ForeColor = TextPrimary,
                 BackColor = BgWindow,
                 Text = uninstallMode ? "Installed Location" : "Install Location"
             };
-            Controls.Add(lblLocTitle);
-            y += 22;
+            Controls.Add(_lblLocTitle);
 
             _txtPath = new TextBox
             {
-                Location = new Point(24, y),
-                Size = new Size(uninstallMode ? 432 : 344, 26),
                 BackColor = BgInput,
                 ForeColor = TextPrimary,
                 BorderStyle = BorderStyle.FixedSingle,
-                Font = new Font("Segoe UI", 9.3f),
+                Font = _inputFont,
                 Text = InstallerEngine.GetInstalledDirectoryOrDefault(),
                 ReadOnly = uninstallMode
             };
@@ -129,13 +139,11 @@ namespace SoundflowerSetup
 
             _btnBrowse = new Button
             {
-                Location = new Point(376, y - 1),
-                Size = new Size(80, 27),
                 Text = "Browse...",
                 FlatStyle = FlatStyle.Flat,
                 BackColor = BgSurface,
                 ForeColor = TextPrimary,
-                Font = new Font("Segoe UI", 8.8f),
+                Font = _browseFont,
                 Cursor = Cursors.Hand,
                 Visible = !uninstallMode
             };
@@ -143,63 +151,46 @@ namespace SoundflowerSetup
             _btnBrowse.FlatAppearance.MouseOverBackColor = Color.FromArgb(42, 48, 60);
             _btnBrowse.Click += OnBrowseClick;
             Controls.Add(_btnBrowse);
-            y += 38;
 
-            _chkStartMenu = CreateCheckBox("Create Start Menu shortcut", 24, y, true, !uninstallMode);
-            y += 24;
-            _chkDesktop = CreateCheckBox("Create Desktop shortcut", 24, y, true, !uninstallMode);
-            y += 24;
-            _chkAutoStart = CreateCheckBox("Start Soundflower automatically when Windows starts", 24, y, false, !uninstallMode);
-            y += 24;
-            _chkLaunch = CreateCheckBox("Launch Soundflower after installation", 24, y, true, !uninstallMode);
+            _chkStartMenu = CreateCheckBox("Create Start Menu shortcut", true, !uninstallMode);
+            _chkDesktop = CreateCheckBox("Create Desktop shortcut", true, !uninstallMode);
+            _chkAutoStart = CreateCheckBox("Start Soundflower automatically when Windows starts", false, !uninstallMode);
+            _chkLaunch = CreateCheckBox("Launch Soundflower after installation", true, !uninstallMode);
 
             if (!uninstallMode)
             {
                 Controls.AddRange([_chkStartMenu, _chkDesktop, _chkAutoStart, _chkLaunch]);
-                y += 34;
-            }
-            else
-            {
-                y = 176;
             }
 
             _lblStatus = new Label
             {
-                Location = new Point(24, y),
-                Size = new Size(432, 18),
-                Font = new Font("Segoe UI", 8.5f),
+                Font = _statusFont,
                 ForeColor = TextSecondary,
                 BackColor = BgWindow,
+                AutoEllipsis = true,
                 Text = uninstallMode ? "Ready to uninstall." : "Ready to install."
             };
             Controls.Add(_lblStatus);
 
             _progressTrack = new Panel
             {
-                Location = new Point(24, y + 21),
-                Size = new Size(432, 6),
                 BackColor = BgInput
             };
             _progressFill = new Panel
             {
                 Location = Point.Empty,
-                Size = new Size(0, 6),
                 BackColor = uninstallMode ? DangerRed : AccentTeal
             };
             _progressTrack.Controls.Add(_progressFill);
             Controls.Add(_progressTrack);
 
-            int btnY = ClientSize.Height - 46;
-
             _btnSecondary = new Button
             {
-                Location = new Point(268, btnY),
-                Size = new Size(88, 30),
                 Text = "Cancel",
                 FlatStyle = FlatStyle.Flat,
                 BackColor = BgSurface,
                 ForeColor = TextPrimary,
-                Font = new Font("Segoe UI", 9f),
+                Font = _secondaryBtnFont,
                 Cursor = Cursors.Hand
             };
             _btnSecondary.FlatAppearance.BorderColor = BorderSubtle;
@@ -209,13 +200,11 @@ namespace SoundflowerSetup
 
             _btnPrimary = new Button
             {
-                Location = new Point(364, btnY),
-                Size = new Size(92, 30),
                 Text = uninstallMode ? "Uninstall" : "Install",
                 FlatStyle = FlatStyle.Flat,
                 BackColor = uninstallMode ? DangerRed : AccentTeal,
                 ForeColor = uninstallMode ? Color.White : Color.FromArgb(12, 18, 22),
-                Font = new Font("Segoe UI Semibold", 9.2f),
+                Font = _primaryBtnFont,
                 Cursor = Cursors.Hand
             };
             _btnPrimary.FlatAppearance.BorderSize = 0;
@@ -225,27 +214,136 @@ namespace SoundflowerSetup
 
             AcceptButton = _btnPrimary;
             CancelButton = _btnSecondary;
+
+            ApplyDpiLayout();
         }
 
-        private static CheckBox CreateCheckBox(string text, int x, int y, bool isChecked, bool visible)
+        private CheckBox CreateCheckBox(string text, bool isChecked, bool visible)
         {
             return new CheckBox
             {
-                Location = new Point(x, y),
-                Size = new Size(432, 22),
                 Text = text,
                 Checked = isChecked,
                 Visible = visible,
+                AutoSize = false,
+                AutoEllipsis = true,
                 ForeColor = TextPrimary,
                 BackColor = BgWindow,
-                Font = new Font("Segoe UI", 8.9f),
+                Font = _checkFont,
                 Cursor = Cursors.Hand
             };
+        }
+
+        private void ApplyDpiLayout()
+        {
+            SuspendLayout();
+
+            using Graphics? measureG = IsHandleCreated ? CreateGraphics() : null;
+            Size Measure(string text, Font font, Size proposed, TextFormatFlags flags = TextFormatFlags.Default)
+            {
+                return measureG != null
+                    ? TextRenderer.MeasureText(measureG, text, font, proposed, flags)
+                    : TextRenderer.MeasureText(text, font, proposed, flags);
+            }
+
+            int width = S(500);
+            int marginX = S(24);
+            int contentW = width - (marginX * 2);
+            int headerH = S(68);
+            int y = headerH + S(16);
+
+            // Description (measure wrapped height for the current DPI font)
+            Size descMeasured = Measure(
+                _lblDesc.Text,
+                _lblDesc.Font,
+                new Size(contentW, int.MaxValue),
+                TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl);
+            int descH = Math.Max(S(34), descMeasured.Height + S(4));
+            _lblDesc.SetBounds(marginX, y, contentW, descH);
+            y += descH + S(12);
+
+            // Location label
+            int locTitleH = Math.Max(S(18), Measure(_lblLocTitle.Text, _lblLocTitle.Font, Size.Empty).Height + S(2));
+            _lblLocTitle.SetBounds(marginX, y, contentW, locTitleH);
+            y += locTitleH + S(6);
+
+            // Path input + Browse button
+            int browseW = Math.Max(S(88), Measure(_btnBrowse.Text, _btnBrowse.Font, Size.Empty).Width + S(24));
+            int pathGap = S(8);
+            int txtW = _uninstallMode ? contentW : Math.Max(S(160), contentW - browseW - pathGap);
+            int txtH = Math.Max(S(26), _txtPath.PreferredHeight);
+            int browseH = Math.Max(S(28), txtH + S(2));
+            int pathRowH = Math.Max(txtH, browseH);
+
+            _txtPath.SetBounds(marginX, y + ((pathRowH - txtH) / 2), txtW, txtH);
+            _btnBrowse.SetBounds(marginX + contentW - browseW, y + ((pathRowH - browseH) / 2), browseW, browseH);
+            y += pathRowH + S(14);
+
+            // Install checkboxes
+            if (!_uninstallMode)
+            {
+                int chkLineH = Measure("Ag", _checkFont, Size.Empty).Height;
+                int chkH = Math.Max(S(24), chkLineH + S(8));
+                int chkStep = chkH + S(3);
+
+                _chkStartMenu.SetBounds(marginX, y, contentW, chkH);
+                y += chkStep;
+                _chkDesktop.SetBounds(marginX, y, contentW, chkH);
+                y += chkStep;
+                _chkAutoStart.SetBounds(marginX, y, contentW, chkH);
+                y += chkStep;
+                _chkLaunch.SetBounds(marginX, y, contentW, chkH);
+                y += chkH + S(12);
+            }
+            else
+            {
+                y += S(4);
+            }
+
+            // Status label + progress bar
+            int statusH = Math.Max(S(18), Measure("Ready", _statusFont, Size.Empty).Height + S(2));
+            _lblStatus.SetBounds(marginX, y, contentW, statusH);
+            y += statusH + S(6);
+
+            int trackH = Math.Max(4, S(6));
+            _progressTrack.SetBounds(marginX, y, contentW, trackH);
+            _progressFill.SetBounds(0, 0, (int)Math.Round(contentW * (_progressPercent / 100.0)), trackH);
+            y += trackH + S(18);
+
+            // Footer action buttons
+            int btnTextH = Math.Max(
+                Measure("Uninstall", _primaryBtnFont, Size.Empty).Height,
+                Measure("Cancel", _secondaryBtnFont, Size.Empty).Height);
+            int btnH = Math.Max(S(32), btnTextH + S(12));
+            int btnPrimaryW = Math.Max(S(96), Measure("Uninstall", _primaryBtnFont, Size.Empty).Width + S(28));
+            int btnSecondaryW = Math.Max(S(90), Measure("Cancel", _secondaryBtnFont, Size.Empty).Width + S(28));
+            int btnGap = S(10);
+
+            _btnPrimary.SetBounds(width - marginX - btnPrimaryW, y, btnPrimaryW, btnH);
+            _btnSecondary.SetBounds(_btnPrimary.Left - btnGap - btnSecondaryW, y, btnSecondaryW, btnH);
+            y += btnH + S(18);
+
+            // Top-right close button inside header
+            int closeW = S(32);
+            int closeH = S(28);
+            _btnCloseHeader.SetBounds(width - closeW - S(6), S(6), closeW, closeH);
+
+            ClientSize = new Size(width, y);
+
+            ResumeLayout(true);
+            Invalidate();
         }
 
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
+            ApplyDpiLayout();
+            if (!_centeredOnce)
+            {
+                _centeredOnce = true;
+                CenterToScreen();
+            }
+
             try
             {
                 int dark = 1;
@@ -256,6 +354,12 @@ namespace SoundflowerSetup
             catch
             {
             }
+        }
+
+        protected override void OnDpiChanged(DpiChangedEventArgs e)
+        {
+            base.OnDpiChanged(e);
+            ApplyDpiLayout();
         }
 
         protected override void OnMouseDown(MouseEventArgs e)
@@ -274,44 +378,56 @@ namespace SoundflowerSetup
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
 
+            float scale = DpiScale;
+            int headerH = S(68);
+
             // Header bar
             using (var headerBrush = new SolidBrush(BgHeader))
             {
-                g.FillRectangle(headerBrush, 0, 0, ClientSize.Width, 64);
+                g.FillRectangle(headerBrush, 0, 0, ClientSize.Width, headerH);
             }
 
-            // Crisp vector speaker emblem
-            DrawEmblem(g, new RectangleF(22, 15, 34, 34));
+            // Crisp vector speaker emblem scaled cleanly to current DPI
+            DrawEmblem(g, new RectangleF(Sf(22), Sf(17), Sf(34), Sf(34)), scale);
 
-            using (var titleFont = new Font("Segoe UI Semibold", 12.5f))
-            using (var subFont = new Font("Segoe UI", 8.3f))
+            float textLeft = Sf(66);
+            float textWidth = MathF.Max(Sf(100), ClientSize.Width - textLeft - Sf(48));
+
             using (var titleBrush = new SolidBrush(TextPrimary))
             using (var subBrush = new SolidBrush(TextSecondary))
+            using (var sf = new StringFormat
+            {
+                Alignment = StringAlignment.Near,
+                LineAlignment = StringAlignment.Center,
+                Trimming = StringTrimming.EllipsisCharacter,
+                FormatFlags = StringFormatFlags.NoWrap
+            })
             {
                 g.DrawString(
                     _uninstallMode ? "Uninstall Soundflower" : "Soundflower Setup",
-                    titleFont,
+                    _headerTitleFont,
                     titleBrush,
-                    66f,
-                    14f);
+                    new RectangleF(textLeft, Sf(11), textWidth, Sf(28)),
+                    sf);
 
                 g.DrawString(
                     $"Windows Audio Control  \u2022  v{InstallerEngine.AppVersion}",
-                    subFont,
+                    _headerSubFont,
                     subBrush,
-                    67f,
-                    37f);
+                    new RectangleF(textLeft + Sf(1), Sf(39), textWidth, Sf(19)),
+                    sf);
             }
 
-            using var dividerPen = new Pen(BorderSubtle, 1f);
-            g.DrawLine(dividerPen, 0, 64, ClientSize.Width, 64);
+            using var dividerPen = new Pen(BorderSubtle, MathF.Max(1f, scale));
+            g.DrawLine(dividerPen, 0, headerH, ClientSize.Width, headerH);
             g.DrawRectangle(dividerPen, 0, 0, ClientSize.Width - 1, ClientSize.Height - 1);
         }
 
-        private static void DrawEmblem(Graphics g, RectangleF rect)
+        private static void DrawEmblem(Graphics g, RectangleF rect, float scale)
         {
+            float stroke = MathF.Max(1.4f, 1.6f * scale);
             using var bgBrush = new SolidBrush(Color.FromArgb(18, 22, 29));
-            using var ringPen = new Pen(AccentTeal, 1.6f);
+            using var ringPen = new Pen(AccentTeal, stroke);
             g.FillEllipse(bgBrush, rect);
             g.DrawEllipse(ringPen, rect);
 
@@ -320,7 +436,7 @@ namespace SoundflowerSetup
             float s = rect.Width * 0.56f;
 
             using var spkBrush = new SolidBrush(TextPrimary);
-            using var wavePen = new Pen(AccentTeal, 1.6f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+            using var wavePen = new Pen(AccentTeal, stroke) { StartCap = LineCap.Round, EndCap = LineCap.Round };
 
             PointF[] cone =
             [
@@ -436,14 +552,38 @@ namespace SoundflowerSetup
             if (IsDisposed) return;
             if (InvokeRequired)
             {
-                BeginInvoke(() => UpdateProgress(percent, message));
+                try
+                {
+                    BeginInvoke(() => UpdateProgress(percent, message));
+                }
+                catch
+                {
+                }
                 return;
             }
 
-            int clamped = Math.Clamp(percent, 0, 100);
-            _progressFill.Width = (int)Math.Round(_progressTrack.Width * (clamped / 100.0));
+            _progressPercent = Math.Clamp(percent, 0, 100);
+            _progressFill.Width = (int)Math.Round(_progressTrack.Width * (_progressPercent / 100.0));
             _lblStatus.Text = message;
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                _closeBtnFont.Dispose();
+                _descFont.Dispose();
+                _sectionFont.Dispose();
+                _inputFont.Dispose();
+                _browseFont.Dispose();
+                _checkFont.Dispose();
+                _statusFont.Dispose();
+                _secondaryBtnFont.Dispose();
+                _primaryBtnFont.Dispose();
+                _headerTitleFont.Dispose();
+                _headerSubFont.Dispose();
+            }
+            base.Dispose(disposing);
         }
     }
 }
-
